@@ -8,7 +8,7 @@ const PORT = 5000;
 
 app.use(express.json());
 
-// API Gateway health check
+// Health check
 app.use("/", healthRoutes);
 
 // Forward fleet requests to Fleet Service
@@ -17,9 +17,6 @@ app.use(
   createProxyMiddleware({
     target: "http://localhost:5001",
     changeOrigin: true,
-    pathRewrite: {
-      "^/api/fleet": "/api/fleet",
-    },
   })
 );
 
