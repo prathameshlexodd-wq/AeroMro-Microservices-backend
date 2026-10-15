@@ -1,0 +1,93 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WoStatus {
+  CREATED
+  ASSIGNED
+  IN_PROGRESS
+  QA_REVIEW
+  COMPLETED
+  CANCELLED
+}
+
+enum WoPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum WoCategory {
+  PREVENTIVE
+  CORRECTIVE
+  INSPECTION
+}
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  TECHNICIAN
+  QA_OFFICER
+}
+
+// User reference cached from Gateway via token/headers
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  fullName  String   @map("full_name")
+  role      UserRole @default(TECHNICIAN)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  assignedWorkOrders WorkOrder[] @relation("AssignedTechnician")
+  assignedTasks      WorkOrderTask[] @relation("TaskAssignee")
+
+  @@map("users")
+}
+
+model WorkOrder {
+  id           String      @id @default(uuid())
+  woNumber     String      @unique @map("wo_number")
+  aircraftTail String      @map("aircraft_tail") // Independent from fleet_db (Microservice boundary)
+  category     WoCategory  @default(INSPECTION)
+  title        String
+  description  String?
+  priority     WoPriority  @default(MEDIUM)
+  status       WoStatus    @default(CREATED)
+  
+  assignedToId String?     @map("assigned_to_id")
+  assignedTo   User?       @relation("AssignedTechnician", fields: [assignedToId], references: [id], onDelete: SetNull)
+  
+  tasks        WorkOrderTask[]
+  
+  createdAt    DateTime    @default(now()) @map("created_at")
+  startedAt    DateTime?   @map("started_at")
+  completedAt  DateTime?   @map("completed_at")
+
+  @@index([status])
+  @@index([aircraftTail])
+  @@map("work_orders")
+}
+
+model WorkOrderTask {
+  id              String    @id @default(uuid())
+  workOrderId     String    @map("work_order_id")
+  sequence        Int
+  taskDescription String    @map("task_description")
+  isCompleted     Boolean   @default(false) @map("is_completed")
+  
+  assignedToId    String?   @map("assigned_to_id")
+  assignedTo      User?     @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  
+  notes           String?
+  completedAt     DateTime? @map("completed_at")
+
+  workOrder       WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@map("work_order_tasks")
+}
