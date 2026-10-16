@@ -12,7 +12,11 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@prisma/client": "^6.19.3",
     "express": "^5.3.0",
     "http-proxy-middleware": "^4.2.0"
+  },
+  "devDependencies": {
+    "prisma": "^6.19.3"
   }
 }
