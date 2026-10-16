@@ -1,0 +1,105 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AircraftStatus {
+  ACTIVE
+  IN_MAINTENANCE
+  GROUNDED
+  RETIRED
+}
+
+enum CheckType {
+  LINE
+  A_CHECK
+  B_CHECK
+  C_CHECK
+  D_CHECK
+  ENGINE_INSPECTION
+  COMPONENT_REPLACEMENT
+}
+
+enum CheckStatus {
+  SCHEDULED
+  DUE
+  OVERDUE
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum FlightLogSource {
+  MANUAL
+  TRACKING
+}
+
+model Aircraft {
+  id                String         @id @default(uuid())
+  tailNumber        String         @unique @map("tail_number")
+  model             String
+  manufacturer      String
+  engineType        String?        @map("engine_type")
+  serialNumber      String         @unique @map("serial_number")
+  yearManufactured  Int?           @map("year_manufactured")
+  baseAirport       String         @map("base_airport")
+  totalFlightHours  Decimal        @default(0.0) @db.Decimal(10, 2) @map("total_flight_hours")
+  totalCycles       Int            @default(0) @map("total_cycles")
+  status            AircraftStatus @default(ACTIVE)
+  healthScore       Int            @default(100) @map("health_score")
+  lastMaintenanceAt DateTime?      @map("last_maintenance_at")
+  retiredAt         DateTime?      @map("retired_at")
+  icao24            String?
+  registration      String?
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+
+  flightLogs        FlightLog[]
+  maintenanceChecks MaintenanceCheck[]
+
+  @@index([status])
+  @@index([healthScore])
+  @@map("aircraft")
+}
+
+model FlightLog {
+  id           String          @id @default(uuid())
+  aircraftId   String          @map("aircraft_id")
+  flightNumber String?         @map("flight_number")
+  route        String          // Format: "DEL-BOM"
+  origin       String?         // e.g. "DEL"
+  destination  String?         // e.g. "BOM"
+  flightHours  Decimal         @db.Decimal(5, 2) @map("flight_hours")
+  cycles       Int             @default(1)
+  flightDate   DateTime        @map("flight_date")
+  departedAt   DateTime?       @map("departed_at")
+  source       FlightLogSource @default(MANUAL)
+  createdAt    DateTime        @default(now()) @map("created_at")
+
+  aircraft     Aircraft        @relation(fields: [aircraftId], references: [id], onDelete: Cascade)
+
+  @@index([aircraftId, flightDate(sort: Desc)])
+  @@map("flight_logs")
+}
+
+model MaintenanceCheck {
+  id                     String      @id @default(uuid())
+  aircraftId             String      @map("aircraft_id")
+  checkType              CheckType   @map("check_type")
+  dueAtHours             Decimal?    @db.Decimal(10, 2) @map("due_at_hours")
+  dueAtCycles            Int?        @map("due_at_cycles")
+  dueAtDate              DateTime?   @map("due_at_date")
+  status                 CheckStatus @default(SCHEDULED)
+  estimatedDowntimeHours Int?        @map("estimated_downtime_hours")
+  completedAt            DateTime?   @map("completed_at")
+  notes                  String?
+  createdAt              DateTime    @default(now()) @map("created_at")
+
+  aircraft               Aircraft    @relation(fields: [aircraftId], references: [id], onDelete: Cascade)
+
+  @@index([aircraftId, status])
+  @@map("maintenance_checks")
+}
