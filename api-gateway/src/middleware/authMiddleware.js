@@ -1,56 +1,75 @@
-const jwt = require('jsonwebtoken');
+
+const jwt = require("jsonwebtoken");
 
 /**
- * Middleware: Verify JWT Bearer Token
- * Protects routes from unauthenticated access.
+ * Verify JWT Bearer Token.
+ * Requires JWT_SECRET to be configured in the environment.
  */
 const verifyToken = (req, res, next) => {
+  const authHeader = req.headers.authorization;
+
+  if (!authHeader) {
+    return res.status(401).json({
+      status: "UNAUTHORIZED",
+      error: "Access denied: No authorization token provided",
+    });
+  }
+
+  const parts = authHeader.split(" ");
+
+  if (parts.length !== 2 || parts[0] !== "Bearer" || !parts[1]) {
+    return res.status(401).json({
+      status: "UNAUTHORIZED",
+      error: "Invalid token format. Expected: Bearer <token>",
+    });
+  }
+
+  const secret = process.env.JWT_SECRET;
+
+  // Fail closed if the secret is not configured.
+  if (!secret) {
+    console.error("JWT_SECRET is not configured");
+    return res.status(500).json({
+      status: "INTERNAL_SERVER_ERROR",
+      error: "Authentication service is not configured",
+    });
+  }
+
   try {
-    const authHeader = req.headers['authorization'];
+    const decoded = jwt.verify(parts[1], secret, {
+      algorithms: ["HS256"],
+    });
 
-    // 1. Check if Authorization header exists
-    if (!authHeader) {
+    if (
+      !decoded ||
+      typeof decoded.userId !== "string" ||
+      typeof decoded.email !== "string" ||
+      !["ADMIN", "MANAGER", "TECHNICIAN", "QA_OFFICER"].includes(decoded.role)
+    ) {
       return res.status(401).json({
-        status: 'UNAUTHORIZED',
-        error: 'Access denied: No authorization token provided'
+        status: "UNAUTHORIZED",
+        error: "Invalid token payload",
       });
     }
 
-    // 2. Format check: "Bearer <token>"
-    const parts = authHeader.split(' ');
-    if (parts.length !== 2 || parts[0] !== 'Bearer') {
-      return res.status(401).json({
-        status: 'UNAUTHORIZED',
-        error: 'Invalid token format. Expected: Bearer <token>'
-      });
-    }
-
-    const token = parts[1];
-
-    // 3. Verify token with secret key
-    const secret = process.env.JWT_SECRET || 'super_secret_aeromro_key_2026';
-    const decoded = jwt.verify(token, secret);
-
-    // 4. Attach decoded payload to request
     req.user = {
       userId: decoded.userId,
       email: decoded.email,
-      role: decoded.role
+      role: decoded.role,
     };
 
-    // All good, proceed to next handler/service
-    next();
+    return next();
   } catch (error) {
-    if (error.name === 'TokenExpiredError') {
+    if (error.name === "TokenExpiredError") {
       return res.status(401).json({
-        status: 'UNAUTHORIZED',
-        error: 'Session expired: Please log in again'
+        status: "UNAUTHORIZED",
+        error: "Session expired: Please log in again",
       });
     }
 
     return res.status(401).json({
-      status: 'UNAUTHORIZED',
-      error: 'Invalid or corrupted authorization token'
+      status: "UNAUTHORIZED",
+      error: "Invalid or corrupted authorization token",
     });
   }
 };
