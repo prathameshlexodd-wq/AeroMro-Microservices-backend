@@ -1,15 +1,16 @@
 
 const express = require("express");
 const bcrypt = require("bcrypt");
+const jwt = require("jsonwebtoken");
 const prisma = require("../config/prisma");
 
 const router = express.Router();
 
+// POST /api/auth/register
 router.post("/register", async (req, res) => {
   try {
     const { name, email, password } = req.body;
 
-    // Validate required fields
     if (
       typeof name !== "string" ||
       typeof email !== "string" ||
@@ -31,7 +32,6 @@ router.post("/register", async (req, res) => {
 
     const normalizedEmail = email.trim().toLowerCase();
 
-    // Check whether the email already exists
     const existingUser = await prisma.user.findUnique({
       where: { email: normalizedEmail },
     });
@@ -42,10 +42,8 @@ router.post("/register", async (req, res) => {
       });
     }
 
-    // Hash the password before storing it
     const passwordHash = await bcrypt.hash(password, 12);
 
-    // Public registration must not assign privileged roles
     const user = await prisma.user.create({
       data: {
         name: name.trim(),
@@ -66,7 +64,6 @@ router.post("/register", async (req, res) => {
       user,
     });
   } catch (error) {
-    // Handle duplicate email conflicts, including concurrent requests
     if (error.code === "P2002") {
       return res.status(409).json({
         message: "An account with this email already exists",
@@ -74,6 +71,88 @@ router.post("/register", async (req, res) => {
     }
 
     console.error("Registration error:", error);
+
+    return res.status(500).json({
+      message: "Internal server error",
+    });
+  }
+});
+
+// POST /api/auth/login
+router.post("/login", async (req, res) => {
+  try {
+    const { email, password } = req.body;
+
+    if (
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !email.trim() ||
+      !password
+    ) {
+      return res.status(400).json({
+        message: "Email and password are required",
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    // Use the same response for an unknown email and a wrong password.
+    if (!user) {
+      return res.status(401).json({
+        message: "Invalid email or password",
+      });
+    }
+
+    const passwordMatches = await bcrypt.compare(
+      password,
+      user.passwordHash
+    );
+
+    if (!passwordMatches) {
+      return res.status(401).json({
+        message: "Invalid email or password",
+      });
+    }
+
+    if (!process.env.JWT_SECRET) {
+      console.error("JWT_SECRET is not configured");
+
+      return res.status(500).json({
+        message: "Internal server error",
+      });
+    }
+
+    const token = jwt.sign(
+      {
+        userId: user.id,
+        email: user.email,
+        role: user.role,
+      },
+      process.env.JWT_SECRET,
+      {
+        expiresIn: process.env.JWT_EXPIRES_IN || "1h",
+        algorithm: "HS256",
+      }
+    );
+
+    return res.status(200).json({
+      message: "Login successful",
+      token,
+      tokenType: "Bearer",
+      expiresIn: process.env.JWT_EXPIRES_IN || "1h",
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      },
+    });
+  } catch (error) {
+    console.error("Login error:", error);
 
     return res.status(500).json({
       message: "Internal server error",
