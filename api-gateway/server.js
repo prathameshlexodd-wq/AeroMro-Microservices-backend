@@ -8,6 +8,7 @@ const healthRoutes = require("./src/routes/health.routes");
 const { verifyToken } = require("./src/middleware/authMiddleware");
 const { requireRole } = require("./src/middleware/requireRole");
 const authRoutes = require("./src/routes/auth.routes");
+const { forwardIdentity } = require("./src/middleware/forwardIdentity");
 
 const app = express();
 const PORT = 5000;
@@ -38,15 +39,16 @@ app.get(
   }
 );
 
-// Forward fleet requests to Fleet Service
+// Day 8: Verify identity and forward trusted user headers
 app.use(
   "/api/fleet",
+  verifyToken,
+  forwardIdentity,
   createProxyMiddleware({
     target: "http://localhost:5001",
     changeOrigin: true,
   })
 );
-
 app.listen(PORT, () => {
   console.log(`API Gateway running on port ${PORT}`);
 });
