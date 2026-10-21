@@ -22,6 +22,20 @@ app.get('/health', (req, res) => {
   });
 });
 
+ // Day 9: Test route for API Gateway integration
+app.get('/test-ping', (req, res) => {
+  res.status(200).json({
+    service: 'Fleet Service',
+    status: 'SUCCESS',
+    message: 'Fleet Service test route reached successfully!',
+    user: {
+      userId: req.headers['x-user-id'] || null,
+      role: req.headers['x-user-role'] || null
+    },
+    timestamp: new Date().toISOString()
+  });
+});
+
 app.get('/', (req, res) => {
   res.send('✈️ Fleet Service API is running...');
 });
