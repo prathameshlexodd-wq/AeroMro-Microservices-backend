@@ -1,6 +1,6 @@
 require("dotenv").config();
-
 const express = require("express");
+const cors = require("cors");
 const jwt = require("jsonwebtoken");
 const { createProxyMiddleware } = require("http-proxy-middleware");
 
@@ -9,34 +9,68 @@ const healthRoutes = require("./src/routes/health.routes");
 const authRoutes = require("./src/routes/auth.routes");
 const { validateRegister } = require("./src/middleware/validateRegister");
 const { verifyToken } = require("./src/middleware/authMiddleware");
-const { requireRole } = require("./src/middleware/requireRole");
-const { forwardIdentity } = require("./src/middleware/forwardIdentity");
 
-// Check path: if proxy is inside src, use './src/proxy/woProxy'
+// Downstream Proxy Config
 const { woProxy } = require("./src/proxy/woProxy");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// 1. Mount Proxies (POST/PATCH body conflict se bachne ke liye safe setup)
-// Day 8: Verify identity and forward trusted user headers to Fleet Service
+// ============================================================================
+// 1. GLOBAL CORS CONFIGURATION (Fix for Bug 2: Frontend Access)
+// ============================================================================
+app.use(cors({
+  origin: "*", // Allows React Vite (port 5173), Postman, and Mobile clients
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "x-user-id", "x-user-role"]
+}));
+
+// ============================================================================
+// 2. REVERSE PROXIES (MUST BE MOUNTED BEFORE express.json() to prevent request hanging!)
+// ============================================================================
+
+// [Proxy A] Fleet & Flight Operations Service (Port 5001)
 app.use(
   "/api/fleet",
   verifyToken,
-  forwardIdentity,
+  (req, res, next) => {
+    req.url = "/api/fleet" + req.url; // Restore path stripped by Express
+    next();
+  },
   createProxyMiddleware({
     target: process.env.FLEET_SERVICE_URL || "http://localhost:5001",
     changeOrigin: true,
+    on: {
+      proxyReq: (proxyReq, req, res) => {
+        if (req.user) {
+          if (req.user.userId) proxyReq.setHeader("x-user-id", req.user.userId);
+          if (req.user.role) proxyReq.setHeader("x-user-role", req.user.role);
+          if (req.user.email) proxyReq.setHeader("x-user-email", req.user.email);
+        }
+      }
+    }
   })
 );
 
-// Mount Work Order Service Proxy
-app.use("/api/work-orders", woProxy);
+// [Proxy B] Work Order & QA Service (Port 5002)
+app.use(
+  "/api/work-orders",
+  verifyToken,
+  (req, res, next) => {
+    req.url = "/api/work-orders" + req.url; // Restore path stripped by Express
+    next();
+  },
+  woProxy
+);
 
-// 2. Global Middlewares (For Auth & Gateway own routes)
+// ============================================================================
+// 3. BODY PARSER (Mounted AFTER Proxies so Gateway routes can parse body)
+// ============================================================================
 app.use(express.json());
 
-// 3. Gateway Own Routes
+// ============================================================================
+// 4. GATEWAY DIRECT ROUTES
+// ============================================================================
 app.use("/", healthRoutes);
 app.use("/api/auth", authRoutes);
 
@@ -49,24 +83,6 @@ app.get("/health", (req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
-
-// Day 6: Temporary role-based authorization test route
-app.get(
-  "/api/admin/test",
-  verifyToken,
-  requireRole(["ADMIN", "MANAGER"]),
-  (req, res) => {
-    res.status(200).json({
-      status: "ACCESS_GRANTED",
-      message: "You have permission to access this admin test route.",
-      user: {
-        userId: req.user.userId,
-        email: req.user.email,
-        role: req.user.role,
-      },
-    });
-  }
-);
 
 // Temporary test endpoint to verify Day 4 Validation logic
 app.post("/api/auth/validate-test", validateRegister, (req, res) => {
@@ -101,6 +117,7 @@ app.get("/api/protected/profile-test", verifyToken, (req, res) => {
   });
 });
 
+// Start Gateway
 app.listen(PORT, () => {
   console.log(`🚀 API Gateway running on port ${PORT}`);
 });
