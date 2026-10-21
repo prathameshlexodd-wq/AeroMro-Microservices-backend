@@ -3,3 +3,6 @@ node_modules
 .env
 
 /src/generated/prisma
+
+# Temporary local admin setup script
+scripts/create-admin.js

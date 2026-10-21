@@ -1,4 +1,5 @@
 require("dotenv").config();
+
 const express = require("express");
 const jwt = require("jsonwebtoken");
 const { createProxyMiddleware } = require("http-proxy-middleware");
@@ -8,6 +9,8 @@ const healthRoutes = require("./src/routes/health.routes");
 const authRoutes = require("./src/routes/auth.routes");
 const { validateRegister } = require("./src/middleware/validateRegister");
 const { verifyToken } = require("./src/middleware/authMiddleware");
+const { requireRole } = require("./src/middleware/requireRole");
+const { forwardIdentity } = require("./src/middleware/forwardIdentity");
 
 // Check path: if proxy is inside src, use './src/proxy/woProxy'
 const { woProxy } = require("./src/proxy/woProxy");
@@ -16,8 +19,11 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 
 // 1. Mount Proxies (POST/PATCH body conflict se bachne ke liye safe setup)
+// Day 8: Verify identity and forward trusted user headers to Fleet Service
 app.use(
   "/api/fleet",
+  verifyToken,
+  forwardIdentity,
   createProxyMiddleware({
     target: process.env.FLEET_SERVICE_URL || "http://localhost:5001",
     changeOrigin: true,
@@ -43,6 +49,24 @@ app.get("/health", (req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+// Day 6: Temporary role-based authorization test route
+app.get(
+  "/api/admin/test",
+  verifyToken,
+  requireRole(["ADMIN", "MANAGER"]),
+  (req, res) => {
+    res.status(200).json({
+      status: "ACCESS_GRANTED",
+      message: "You have permission to access this admin test route.",
+      user: {
+        userId: req.user.userId,
+        email: req.user.email,
+        role: req.user.role,
+      },
+    });
+  }
+);
 
 // Temporary test endpoint to verify Day 4 Validation logic
 app.post("/api/auth/validate-test", validateRegister, (req, res) => {
