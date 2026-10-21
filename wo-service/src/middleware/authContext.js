@@ -1,19 +1,22 @@
 /**
  * Downstream Auth Context Middleware
- * Extracts identity headers injected by the API Gateway
+ * Extracts identity headers securely injected by API Gateway
  */
 const authContext = (req, res, next) => {
   const userId = req.headers['x-user-id'];
   const userRole = req.headers['x-user-role'];
+  const userEmail = req.headers['x-user-email'];
 
-  // Agar request ke sath Gateway ke headers hain toh attach karo
+  // Agar Gateway se identity headers aayi hain
   if (userId && userRole) {
     req.user = {
       id: userId,
-      role: userRole
+      role: userRole.toUpperCase(),
+      email: userEmail || null,
+      isGatewayAuthenticated: true
     };
   } else {
-    // Local development ya testing ke liye fallback (optional)
+    // Agar direct call aayi bina Gateway ke
     req.user = null;
   }
 
@@ -21,20 +24,38 @@ const authContext = (req, res, next) => {
 };
 
 /**
- * Role Authorization Guard
- * @param {Array<string>} allowedRoles e.g. ['ADMIN', 'MANAGER', 'QA_OFFICER']
+ * Authentication Enforcer Guard
+ * Rejects any request that didn't pass through API Gateway
+ */
+const requireAuth = (req, res, next) => {
+  if (!req.user || !req.user.isGatewayAuthenticated) {
+    return res.status(401).json({
+      status: 'UNAUTHORIZED',
+      error: 'Access denied: Request must originate from authenticated API Gateway'
+    });
+  }
+  next();
+};
+
+/**
+ * Role-Based Access Control Guard
+ * @param {Array<string>} allowedRoles e.g. ['ADMIN', 'MANAGER', 'TECHNICIAN', 'QA_OFFICER']
  */
 const requireRole = (allowedRoles) => {
   return (req, res, next) => {
-    if (!req.user) {
+    // Pehle authenticated hona zaroori hai
+    if (!req.user || !req.user.isGatewayAuthenticated) {
       return res.status(401).json({
-        error: 'Unauthorized: Missing user authentication context from Gateway'
+        status: 'UNAUTHORIZED',
+        error: 'Access denied: Missing authentication context'
       });
     }
 
+    // Role check
     if (!allowedRoles.includes(req.user.role)) {
       return res.status(403).json({
-        error: `Forbidden: Role '${req.user.role}' is not allowed to perform this action`
+        status: 'FORBIDDEN',
+        error: `Forbidden: Role '${req.user.role}' is not authorized for this resource. Required roles: [${allowedRoles.join(', ')}]`
       });
     }
 
@@ -44,5 +65,6 @@ const requireRole = (allowedRoles) => {
 
 module.exports = {
   authContext,
+  requireAuth,
   requireRole
 };

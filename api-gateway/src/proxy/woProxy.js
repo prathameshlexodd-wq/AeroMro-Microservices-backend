@@ -5,6 +5,7 @@ const WO_SERVICE_URL = process.env.WO_SERVICE_URL || 'http://localhost:5002';
 /**
  * Proxy configuration for Work Order & QA Service
  * Forwards requests from Gateway (Port 5000) to wo-service (Port 5002)
+ * Injects authenticated user context headers
  */
 const woProxy = createProxyMiddleware({
   target: WO_SERVICE_URL,
@@ -16,6 +17,13 @@ const woProxy = createProxyMiddleware({
   proxyTimeout: 5000,
   on: {
     proxyReq: (proxyReq, req, res) => {
+      // 🚀 INJECT USER HEADERS TO DOWNSTREAM WO-SERVICE
+      if (req.user) {
+        if (req.user.userId) proxyReq.setHeader('x-user-id', req.user.userId);
+        if (req.user.role) proxyReq.setHeader('x-user-role', req.user.role);
+        if (req.user.email) proxyReq.setHeader('x-user-email', req.user.email);
+      }
+
       console.log(`[Gateway Proxy] 🔀 Forwarding ${req.method} ${req.originalUrl} -> ${WO_SERVICE_URL}${req.originalUrl}`);
     },
     error: (err, req, res) => {

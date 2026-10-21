@@ -63,6 +63,15 @@ app.get('/api/work-orders/debug/qa-only', requireRole(['QA_OFFICER', 'ADMIN']), 
   });
 });
 
+// Test route: Reads identity headers passed from Gateway
+app.get('/api/work-orders/debug/whoami', (req, res) => {
+  res.status(200).json({
+    message: 'User Context Received from Gateway',
+    user: req.user || 'Anonymous (No headers received)'
+  });
+});
+
+
 app.get('/', (req, res) => {
   res.send('🔧 Work Order Service API is running...');
 });
