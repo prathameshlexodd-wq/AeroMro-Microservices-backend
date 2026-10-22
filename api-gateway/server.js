@@ -33,10 +33,6 @@ app.use(cors({
 app.use(
   "/api/fleet",
   verifyToken,
-  (req, res, next) => {
-    req.url = "/api/fleet" + req.url; // Restore path stripped by Express
-    next();
-  },
   createProxyMiddleware({
     target: process.env.FLEET_SERVICE_URL || "http://localhost:5001",
     changeOrigin: true,
@@ -51,7 +47,6 @@ app.use(
     }
   })
 );
-
 // [Proxy B] Work Order & QA Service (Port 5002)
 app.use(
   "/api/work-orders",
