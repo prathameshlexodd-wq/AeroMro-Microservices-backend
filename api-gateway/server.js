@@ -30,23 +30,35 @@ app.use(cors({
 // ============================================================================
 
 // [Proxy A] Fleet & Flight Operations Service (Port 5001)
+
 app.use(
   "/api/fleet",
   verifyToken,
+  (req, res, next) => {
+    req.url = "/api/fleet" + req.url;
+    next();
+  },
   createProxyMiddleware({
     target: process.env.FLEET_SERVICE_URL || "http://localhost:5001",
     changeOrigin: true,
     on: {
       proxyReq: (proxyReq, req, res) => {
         if (req.user) {
-          if (req.user.userId) proxyReq.setHeader("x-user-id", req.user.userId);
-          if (req.user.role) proxyReq.setHeader("x-user-role", req.user.role);
-          if (req.user.email) proxyReq.setHeader("x-user-email", req.user.email);
+          if (req.user.userId) {
+            proxyReq.setHeader("x-user-id", req.user.userId);
+          }
+          if (req.user.role) {
+            proxyReq.setHeader("x-user-role", req.user.role);
+          }
+          if (req.user.email) {
+            proxyReq.setHeader("x-user-email", req.user.email);
+          }
         }
       }
     }
   })
 );
+
 // [Proxy B] Work Order & QA Service (Port 5002)
 app.use(
   "/api/work-orders",

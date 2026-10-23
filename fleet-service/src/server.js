@@ -3,6 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const morgan = require('morgan');
 require('dotenv').config();
+const aircraftRoutes = require('./routes/aircraft.routes');
 
 // Day 8: Downstream authentication middleware
 const {
@@ -19,6 +20,7 @@ app.use(cors());
 app.use(express.json());
 app.use(morgan('dev'));
 app.use(authContext);
+app.use('/api/fleet/aircraft', aircraftRoutes);
 
 // Health check route (public)
 app.get('/health', (req, res) => {

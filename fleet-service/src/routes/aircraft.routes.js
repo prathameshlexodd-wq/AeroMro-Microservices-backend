@@ -1,0 +1,208 @@
+
+const express = require('express');
+const { Prisma } = require('@prisma/client');
+const prisma = require('../prisma');
+const {
+  requireAuth,
+  requireRole
+} = require('../middleware/authContext');
+
+const router = express.Router();
+
+const ALLOWED_STATUSES = [
+  'ACTIVE',
+  'IN_MAINTENANCE',
+  'GROUNDED',
+  'RETIRED'
+];
+
+router.post(
+  '/',
+  requireAuth,
+  requireRole(['ADMIN', 'MANAGER']),
+  async (req, res) => {
+    try {
+      const {
+        tailNumber,
+        model,
+        manufacturer,
+        serialNumber,
+        baseAirport,
+        engineType,
+        yearManufactured,
+        totalFlightHours,
+        totalCycles,
+        status,
+        healthScore,
+        icao24,
+        registration
+      } = req.body;
+
+      // Validate required fields
+      const requiredFields = {
+        tailNumber,
+        model,
+        manufacturer,
+        serialNumber,
+        baseAirport
+      };
+
+      const missingFields = Object.entries(requiredFields)
+        .filter(([, value]) =>
+          typeof value !== 'string' || !value.trim()
+        )
+        .map(([field]) => field);
+
+      if (missingFields.length > 0) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'Required fields are missing or invalid.',
+          fields: missingFields
+        });
+      }
+
+      // Normalize fields
+      const normalizedTailNumber = tailNumber.trim().toUpperCase();
+      const normalizedSerialNumber = serialNumber.trim();
+      const normalizedBaseAirport = baseAirport.trim().toUpperCase();
+
+      // Tail number must be uppercase alphanumeric after normalization.
+      // Confirm the exact registration format with Developer 2.
+      if (!/^[A-Z0-9-]+$/.test(normalizedTailNumber)) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'Tail number may contain only letters, numbers, and hyphens.'
+        });
+      }
+
+      // Base airport must be a three-letter IATA code.
+      if (!/^[A-Z]{3}$/.test(normalizedBaseAirport)) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'Base airport must be a three-letter IATA code.'
+        });
+      }
+
+      if (
+        typeof model !== 'string' ||
+        typeof manufacturer !== 'string' ||
+        !model.trim() ||
+        !manufacturer.trim() ||
+        !normalizedSerialNumber
+      ) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'Model, manufacturer, and serial number must be non-empty strings.'
+        });
+      }
+
+      if (
+        totalFlightHours !== undefined &&
+        (
+          typeof totalFlightHours !== 'number' ||
+          !Number.isFinite(totalFlightHours) ||
+          totalFlightHours < 0
+        )
+      ) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'totalFlightHours must be a non-negative number.'
+        });
+      }
+
+      if (
+        totalCycles !== undefined &&
+        (
+          !Number.isInteger(totalCycles) ||
+          totalCycles < 0
+        )
+      ) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'totalCycles must be a non-negative integer.'
+        });
+      }
+
+      if (
+        healthScore !== undefined &&
+        (
+          !Number.isInteger(healthScore) ||
+          healthScore < 0 ||
+          healthScore > 100
+        )
+      ) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'healthScore must be an integer between 0 and 100.'
+        });
+      }
+
+      if (
+        status !== undefined &&
+        !ALLOWED_STATUSES.includes(status)
+      ) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: `status must be one of: ${ALLOWED_STATUSES.join(', ')}.`
+        });
+      }
+
+      if (
+        yearManufactured !== undefined &&
+        (
+          !Number.isInteger(yearManufactured) ||
+          yearManufactured < 1900 ||
+          yearManufactured > new Date().getFullYear() + 1
+        )
+      ) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'yearManufactured must be a valid year.'
+        });
+      }
+
+      const aircraft = await prisma.aircraft.create({
+        data: {
+          tailNumber: normalizedTailNumber,
+          model: model.trim(),
+          manufacturer: manufacturer.trim(),
+          serialNumber: normalizedSerialNumber,
+          baseAirport: normalizedBaseAirport,
+          ...(engineType !== undefined && { engineType }),
+          ...(yearManufactured !== undefined && { yearManufactured }),
+          ...(totalFlightHours !== undefined && { totalFlightHours }),
+          ...(totalCycles !== undefined && { totalCycles }),
+          ...(status !== undefined && { status }),
+          ...(healthScore !== undefined && { healthScore }),
+          ...(icao24 !== undefined && { icao24 }),
+          ...(registration !== undefined && { registration })
+        }
+      });
+
+      return res.status(201).json({
+        status: 'SUCCESS',
+        message: 'Aircraft onboarded successfully.',
+        data: aircraft
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        return res.status(409).json({
+          status: 'CONFLICT',
+          message: 'An aircraft with this tail number or serial number already exists.'
+        });
+      }
+
+      console.error('Aircraft onboarding failed:', error);
+
+      return res.status(500).json({
+        status: 'ERROR',
+        message: 'Unable to onboard aircraft at this time.'
+      });
+    }
+  }
+);
+
+module.exports = router;
