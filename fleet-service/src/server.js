@@ -3,6 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const morgan = require('morgan');
 require('dotenv').config();
+const aircraftRoutes = require('./routes/aircraft.routes');
 
 // Day 8: Downstream authentication middleware
 const {
@@ -19,6 +20,18 @@ app.use(cors());
 app.use(express.json());
 app.use(morgan('dev'));
 app.use(authContext);
+app.use('/api/fleet/aircraft', aircraftRoutes);
+
+// Gateway-compatible health route
+app.get('/api/fleet/health', (req, res) => {
+  res.status(200).json({
+    service: 'Fleet & Flight Operations Service',
+    status: 'ONLINE',
+    port: PORT,
+    database: 'fleet_db',
+    timestamp: new Date().toISOString()
+  });
+});
 
 // Health check route (public)
 app.get('/health', (req, res) => {
@@ -64,6 +77,20 @@ app.get(
     });
   }
 );
+
+// Gateway-compatible integration test route
+app.get('/api/fleet/test-ping', (req, res) => {
+  res.status(200).json({
+    service: 'Fleet Service',
+    status: 'SUCCESS',
+    message: 'Fleet Service test route reached successfully!',
+    user: {
+      userId: req.headers['x-user-id'] || null,
+      role: req.headers['x-user-role'] || null
+    },
+    timestamp: new Date().toISOString()
+  });
+});
 
 // Day 9: Test route for API Gateway integration
 app.get('/test-ping', (req, res) => {
