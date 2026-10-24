@@ -30,11 +30,12 @@ app.use(cors({
 // ============================================================================
 
 // [Proxy A] Fleet & Flight Operations Service (Port 5001)
+
 app.use(
   "/api/fleet",
   verifyToken,
   (req, res, next) => {
-    req.url = "/api/fleet" + req.url; // Restore path stripped by Express
+    req.url = "/api/fleet" + req.url;
     next();
   },
   createProxyMiddleware({
@@ -47,9 +48,15 @@ app.use(
         proxyReq.setHeader("x-internal-secret", internalSecret);
 
         if (req.user) {
-          if (req.user.userId) proxyReq.setHeader("x-user-id", req.user.userId);
-          if (req.user.role) proxyReq.setHeader("x-user-role", req.user.role);
-          if (req.user.email) proxyReq.setHeader("x-user-email", req.user.email);
+          if (req.user.userId) {
+            proxyReq.setHeader("x-user-id", req.user.userId);
+          }
+          if (req.user.role) {
+            proxyReq.setHeader("x-user-role", req.user.role);
+          }
+          if (req.user.email) {
+            proxyReq.setHeader("x-user-email", req.user.email);
+          }
         }
       }
     }
