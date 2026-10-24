@@ -1,14 +1,21 @@
 /**
  * Downstream Auth Context Middleware (Fleet Service)
  * Extracts identity headers securely injected by the API Gateway
+ * Validates internal service secret to prevent Header Spoofing attacks
  */
 const authContext = (req, res, next) => {
+  const internalSecret = req.headers['x-internal-secret'];
+  const expectedSecret = process.env.INTERNAL_SERVICE_SECRET || 'aeromro_internal_mesh_secret_key_2026';
+
+  // Verify that the request genuinely originated from the API Gateway
+  const isTrustedGateway = Boolean(internalSecret && internalSecret === expectedSecret);
+
   const userId = req.headers['x-user-id'];
   const userRole = req.headers['x-user-role'];
   const userEmail = req.headers['x-user-email'];
 
-  // Agar Gateway se identity headers aayi hain
-  if (userId && userRole) {
+  // Anti-Spoofing: Only trust identity headers if the internal secret is verified!
+  if (isTrustedGateway && userId && userRole) {
     req.user = {
       id: userId,
       role: userRole.toUpperCase(),
@@ -16,7 +23,7 @@ const authContext = (req, res, next) => {
       isGatewayAuthenticated: true
     };
   } else {
-    // Agar direct call aayi bina Gateway ke
+    // Untrusted direct call or missing gateway signature
     req.user = null;
   }
 
@@ -25,13 +32,13 @@ const authContext = (req, res, next) => {
 
 /**
  * Authentication Enforcer Guard
- * Rejects any request that didn't pass through API Gateway
+ * Rejects any request that didn't pass through API Gateway with a valid signature
  */
 const requireAuth = (req, res, next) => {
   if (!req.user || !req.user.isGatewayAuthenticated) {
     return res.status(401).json({
       status: 'UNAUTHORIZED',
-      error: 'Access denied: Request must originate from authenticated API Gateway'
+      error: 'Access denied: Request must originate from authenticated API Gateway with valid internal signature'
     });
   }
   next();
@@ -47,7 +54,7 @@ const requireRole = (allowedRoles) => {
     if (!req.user || !req.user.isGatewayAuthenticated) {
       return res.status(401).json({
         status: 'UNAUTHORIZED',
-        error: 'Access denied: Missing authentication context'
+        error: 'Access denied: Missing or untrusted authentication context'
       });
     }
 

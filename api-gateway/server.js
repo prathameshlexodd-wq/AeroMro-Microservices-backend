@@ -42,6 +42,10 @@ app.use(
     changeOrigin: true,
     on: {
       proxyReq: (proxyReq, req, res) => {
+        // Secure downstream signature to prevent header spoofing
+        const internalSecret = process.env.INTERNAL_SERVICE_SECRET || "aeromro_internal_mesh_secret_key_2026";
+        proxyReq.setHeader("x-internal-secret", internalSecret);
+
         if (req.user) {
           if (req.user.userId) proxyReq.setHeader("x-user-id", req.user.userId);
           if (req.user.role) proxyReq.setHeader("x-user-role", req.user.role);

@@ -1,0 +1,270 @@
+{
+  "info": {
+    "_postman_id": "aeromro-phase1-consolidated",
+    "name": "AeroMRO - Phase 1 Consolidated Gateway & Services",
+    "description": "Complete Phase 1 Postman Collection covering Authentication, Reverse Proxy Routing, and Downstream Header Injection for AeroMRO microservices.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "gateway_url",
+      "value": "http://localhost:5000",
+      "type": "string"
+    },
+    {
+      "key": "jwt_token",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Authentication (API Gateway)",
+      "item": [
+        {
+          "name": "Register User (Technician default)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"John Technician\",\n  \"email\": \"tech1@aeromro.com\",\n  \"password\": \"Password123!\"\n}"
+            },
+            "url": {
+              "raw": "{{gateway_url}}/api/auth/register",
+              "host": ["{{gateway_url}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "Login (Admin / User) -> Auto-Saves Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var jsonData = pm.response.json();",
+                  "if (jsonData.token) {",
+                  "    pm.collectionVariables.set('jwt_token', jsonData.token);",
+                  "    console.log('JWT Token automatically saved to collection variable!');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@aeromro.com\",\n  \"password\": \"Password123!\"\n}"
+            },
+            "url": {
+              "raw": "{{gateway_url}}/api/auth/login",
+              "host": ["{{gateway_url}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Test Validation Route",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Test User\",\n  \"email\": \"invalid-email-format\",\n  \"password\": \"short\"\n}"
+            },
+            "url": {
+              "raw": "{{gateway_url}}/api/auth/validate-test",
+              "host": ["{{gateway_url}}"],
+              "path": ["api", "auth", "validate-test"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Fleet Service via Gateway Proxy (:5000 -> :5001)",
+      "item": [
+        {
+          "name": "Fleet Service - WhoAmI (Context Reader)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwt_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gateway_url}}/api/fleet/debug/whoami",
+              "host": ["{{gateway_url}}"],
+              "path": ["api", "fleet", "debug", "whoami"]
+            }
+          }
+        },
+        {
+          "name": "Fleet Service - Protected Any (Requires Gateway Auth)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwt_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gateway_url}}/api/fleet/debug/protected-any",
+              "host": ["{{gateway_url}}"],
+              "path": ["api", "fleet", "debug", "protected-any"]
+            }
+          }
+        },
+        {
+          "name": "Fleet Service - Manager / Admin Only (RBAC)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwt_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gateway_url}}/api/fleet/debug/manager-only",
+              "host": ["{{gateway_url}}"],
+              "path": ["api", "fleet", "debug", "manager-only"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Work Order Service via Gateway Proxy (:5000 -> :5002)",
+      "item": [
+        {
+          "name": "WO Service - WhoAmI (Context Reader)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwt_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gateway_url}}/api/work-orders/debug/whoami",
+              "host": ["{{gateway_url}}"],
+              "path": ["api", "work-orders", "debug", "whoami"]
+            }
+          }
+        },
+        {
+          "name": "WO Service - QA Officer & Admin Only (RBAC)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwt_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gateway_url}}/api/work-orders/debug/qa-only",
+              "host": ["{{gateway_url}}"],
+              "path": ["api", "work-orders", "debug", "qa-only"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Direct Health Checks",
+      "item": [
+        {
+          "name": "API Gateway Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gateway_url}}/health",
+              "host": ["{{gateway_url}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "Fleet Service Direct Health (Port 5001)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:5001/health",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "5001",
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "Work Order Service Direct Health (Port 5002)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:5002/health",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "5002",
+              "path": ["health"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

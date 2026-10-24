@@ -1,6 +1,7 @@
 const { createProxyMiddleware } = require('http-proxy-middleware');
 
 const WO_SERVICE_URL = process.env.WO_SERVICE_URL || 'http://localhost:5002';
+const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || 'aeromro_internal_mesh_secret_key_2026';
 
 // http-proxy-middleware v4 compatible configuration
 const woProxy = createProxyMiddleware({
@@ -9,6 +10,9 @@ const woProxy = createProxyMiddleware({
   // v4 uses 'on' object with event handlers
   on: {
     proxyReq: (proxyReq, req) => {
+      // Secure downstream signature to prevent header spoofing
+      proxyReq.setHeader('x-internal-secret', INTERNAL_SERVICE_SECRET);
+
       // Inject authenticated user headers to wo-service
       if (req.user) {
         if (req.user.userId) proxyReq.setHeader('x-user-id', req.user.userId);
