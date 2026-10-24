@@ -16,6 +16,80 @@ const ALLOWED_STATUSES = [
   'RETIRED'
 ];
 
+router.get('/', requireAuth, async (req, res) => {
+  try {
+    const { page = '1', limit = '10', status } = req.query;
+
+    // Validate pagination parameters.
+    const pageNumber = Number(page);
+    const pageSize = Number(limit);
+
+    if (
+      !Number.isInteger(pageNumber) ||
+      pageNumber < 1 ||
+      !Number.isInteger(pageSize) ||
+      pageSize < 1 ||
+      pageSize > 100
+    ) {
+      return res.status(400).json({
+        status: 'VALIDATION_ERROR',
+        message: 'page must be a positive integer and limit must be between 1 and 100.'
+      });
+    }
+
+    // Validate the optional aircraft status.
+    if (
+      status !== undefined &&
+      (
+        typeof status !== 'string' ||
+        !ALLOWED_STATUSES.includes(status)
+      )
+    ) {
+      return res.status(400).json({
+        status: 'VALIDATION_ERROR',
+        message: `status must be one of: ${ALLOWED_STATUSES.join(', ')}.`
+      });
+    }
+
+    const skip = (pageNumber - 1) * pageSize;
+
+    // Apply the status filter only when supplied.
+    const where = status ? { status } : {};
+
+    // Fetch records and count matching records.
+    const [aircraft, totalRecords] = await Promise.all([
+      prisma.aircraft.findMany({
+        where,
+        skip,
+        take: pageSize,
+        orderBy: {
+          createdAt: 'desc'
+        }
+      }),
+      prisma.aircraft.count({ where })
+    ]);
+
+    return res.status(200).json({
+      status: 'SUCCESS',
+      message: 'Aircraft retrieved successfully.',
+      data: aircraft,
+      pagination: {
+        page: pageNumber,
+        limit: pageSize,
+        totalRecords,
+        totalPages: Math.ceil(totalRecords / pageSize)
+      }
+    });
+  } catch (error) {
+    console.error('Aircraft listing failed:', error);
+
+    return res.status(500).json({
+      status: 'ERROR',
+      message: 'Unable to retrieve aircraft at this time.'
+    });
+  }
+});
+
 router.post(
   '/',
   requireAuth,
