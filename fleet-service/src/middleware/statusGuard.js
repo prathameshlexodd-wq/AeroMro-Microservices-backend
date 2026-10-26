@@ -27,7 +27,15 @@ const validateStatusTransition = async (req, res, next) => {
     }
 
     // 3. SMART LOOKUP: Check if 'id' is a Tail Number or UUID
+      if (typeof id !== 'string' || !id.trim()) {
+      return res.status(400).json({
+        status: 'VALIDATION_ERROR',
+        error: 'A valid aircraft ID or tail number is required.'
+      });
+    }
+
     const normalizedIdentifier = id.trim();
+
     const aircraft = await prisma.aircraft.findFirst({
       where: {
         OR: [
@@ -85,7 +93,10 @@ const validateStatusTransition = async (req, res, next) => {
     // Attach verified entities to req
     req.targetAircraft = aircraft;
     req.nextStatus = nextStatus;
-    req.transitionReason = reason ? reason.trim() : null;
+    req.transitionReason =
+    typeof reason === 'string' && reason.trim()
+    ? reason.trim()
+    : null;
 
     next();
   } catch (error) {
