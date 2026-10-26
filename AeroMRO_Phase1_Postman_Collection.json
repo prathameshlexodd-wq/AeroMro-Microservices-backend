@@ -37,8 +37,14 @@
             },
             "url": {
               "raw": "{{gateway_url}}/api/auth/register",
-              "host": ["{{gateway_url}}"],
-              "path": ["api", "auth", "register"]
+              "host": [
+                "{{gateway_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
             }
           }
         },
@@ -73,8 +79,14 @@
             },
             "url": {
               "raw": "{{gateway_url}}/api/auth/login",
-              "host": ["{{gateway_url}}"],
-              "path": ["api", "auth", "login"]
+              "host": [
+                "{{gateway_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
             }
           }
         },
@@ -94,8 +106,14 @@
             },
             "url": {
               "raw": "{{gateway_url}}/api/auth/validate-test",
-              "host": ["{{gateway_url}}"],
-              "path": ["api", "auth", "validate-test"]
+              "host": [
+                "{{gateway_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "validate-test"
+              ]
             }
           }
         }
@@ -121,8 +139,15 @@
             "header": [],
             "url": {
               "raw": "{{gateway_url}}/api/fleet/debug/whoami",
-              "host": ["{{gateway_url}}"],
-              "path": ["api", "fleet", "debug", "whoami"]
+              "host": [
+                "{{gateway_url}}"
+              ],
+              "path": [
+                "api",
+                "fleet",
+                "debug",
+                "whoami"
+              ]
             }
           }
         },
@@ -143,8 +168,15 @@
             "header": [],
             "url": {
               "raw": "{{gateway_url}}/api/fleet/debug/protected-any",
-              "host": ["{{gateway_url}}"],
-              "path": ["api", "fleet", "debug", "protected-any"]
+              "host": [
+                "{{gateway_url}}"
+              ],
+              "path": [
+                "api",
+                "fleet",
+                "debug",
+                "protected-any"
+              ]
             }
           }
         },
@@ -165,8 +197,74 @@
             "header": [],
             "url": {
               "raw": "{{gateway_url}}/api/fleet/debug/manager-only",
-              "host": ["{{gateway_url}}"],
-              "path": ["api", "fleet", "debug", "manager-only"]
+              "host": [
+                "{{gateway_url}}"
+              ],
+              "path": [
+                "api",
+                "fleet",
+                "debug",
+                "manager-only"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Day 13: Get Single Aircraft 360 Profile (Dev 2)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwt_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gateway_url}}/api/fleet/aircraft/VT-IND-101",
+              "host": [
+                "{{gateway_url}}"
+              ],
+              "path": [
+                "api",
+                "fleet",
+                "aircraft",
+                "VT-IND-101"
+              ]
+            },
+            "description": "Fetches complete 360 profile, flight logs, and maintenance checks of an aircraft using tail number (e.g. VT-IND-101, IAF-CB-8001)."
+          }
+        },
+        {
+          "name": "Day 13: Get Aircraft Not Found (404 Test)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwt_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gateway_url}}/api/fleet/aircraft/VT-NOT-FOUND",
+              "host": [
+                "{{gateway_url}}"
+              ],
+              "path": [
+                "api",
+                "fleet",
+                "aircraft",
+                "VT-NOT-FOUND"
+              ]
             }
           }
         }
@@ -192,8 +290,15 @@
             "header": [],
             "url": {
               "raw": "{{gateway_url}}/api/work-orders/debug/whoami",
-              "host": ["{{gateway_url}}"],
-              "path": ["api", "work-orders", "debug", "whoami"]
+              "host": [
+                "{{gateway_url}}"
+              ],
+              "path": [
+                "api",
+                "work-orders",
+                "debug",
+                "whoami"
+              ]
             }
           }
         },
@@ -214,8 +319,15 @@
             "header": [],
             "url": {
               "raw": "{{gateway_url}}/api/work-orders/debug/qa-only",
-              "host": ["{{gateway_url}}"],
-              "path": ["api", "work-orders", "debug", "qa-only"]
+              "host": [
+                "{{gateway_url}}"
+              ],
+              "path": [
+                "api",
+                "work-orders",
+                "debug",
+                "qa-only"
+              ]
             }
           }
         }
@@ -231,8 +343,12 @@
             "header": [],
             "url": {
               "raw": "{{gateway_url}}/health",
-              "host": ["{{gateway_url}}"],
-              "path": ["health"]
+              "host": [
+                "{{gateway_url}}"
+              ],
+              "path": [
+                "health"
+              ]
             }
           }
         },
@@ -244,9 +360,13 @@
             "url": {
               "raw": "http://localhost:5001/health",
               "protocol": "http",
-              "host": ["localhost"],
+              "host": [
+                "localhost"
+              ],
               "port": "5001",
-              "path": ["health"]
+              "path": [
+                "health"
+              ]
             }
           }
         },
@@ -258,9 +378,13 @@
             "url": {
               "raw": "http://localhost:5002/health",
               "protocol": "http",
-              "host": ["localhost"],
+              "host": [
+                "localhost"
+              ],
               "port": "5002",
-              "path": ["health"]
+              "path": [
+                "health"
+              ]
             }
           }
         }
