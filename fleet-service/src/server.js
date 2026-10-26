@@ -5,6 +5,7 @@ const morgan = require('morgan');
 require('dotenv').config();
 const prisma = require('./prisma');
 const aircraftRoutes = require('./routes/aircraft.routes');
+const { validateStatusTransition } = require('./middleware/statusGuard');
 
 // Day 8: Downstream authentication middleware
 const {
@@ -179,6 +180,52 @@ app.get('/api/fleet/aircraft/:tailNumber', requireAuth, async (req, res) => {
   }
 });
 
+
+
+
+// ============================================================================
+// DAY 14: FLEET STATUS TRANSITION API (PATCH /api/fleet/aircraft/:id/status)
+// Restricted: Only Admin & Manager can toggle status
+// Flow: requireRole -> validateStatusTransition (Guard) -> Database Update
+// ============================================================================
+app.patch('/api/fleet/aircraft/:id/status', requireRole(['ADMIN', 'MANAGER']), validateStatusTransition, async (req, res) => {
+  try {
+    const nextStatus = req.nextStatus;
+    const reason = req.transitionReason;
+    const targetAircraft = req.targetAircraft;
+
+    const updateData = {
+      status: nextStatus,
+      updatedAt: new Date()
+    };
+
+    if (nextStatus === 'RETIRED') {
+      updateData.retiredAt = new Date();
+    }
+
+    // Update using targetAircraft.id
+    const updatedAircraft = await prisma.aircraft.update({
+      where: { id: targetAircraft.id },
+      data: updateData
+    });
+
+    return res.status(200).json({
+      status: 'SUCCESS ✅',
+      message: `Aircraft ${updatedAircraft.tailNumber} status successfully changed to ${nextStatus}`,
+      previousStatus: targetAircraft.status,
+      currentStatus: updatedAircraft.status,
+      reason: reason || 'Routine operational update',
+      aircraft: updatedAircraft
+    });
+
+  } catch (error) {
+    console.error('[Fleet Service] Status update error:', error);
+    return res.status(500).json({
+      status: 'SERVER_ERROR',
+      error: 'Failed to update aircraft status.'
+    });
+  }
+});
 
 
 
