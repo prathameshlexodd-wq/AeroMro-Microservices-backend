@@ -6,7 +6,9 @@ const {
   requireAuth,
   requireRole
 } = require('../middleware/authContext');
-
+const {
+  validateStatusTransition
+} = require('../middleware/statusGuard');
 const router = express.Router();
 
 const ALLOWED_STATUSES = [
@@ -89,6 +91,78 @@ router.get('/', requireAuth, async (req, res) => {
     });
   }
 });
+
+const ALLOWED_TRANSITIONS = {
+  ACTIVE: ['IN_MAINTENANCE', 'GROUNDED', 'RETIRED'],
+  IN_MAINTENANCE: ['ACTIVE', 'GROUNDED', 'RETIRED'],
+  GROUNDED: ['ACTIVE', 'IN_MAINTENANCE', 'RETIRED'],
+  RETIRED: []
+};
+
+router.patch(
+  '/:id/status',
+  requireAuth,
+  requireRole(['ADMIN', 'MANAGER']),
+  validateStatusTransition,
+  async (req, res) => {
+    try {
+      const aircraft = req.targetAircraft;
+      const requestedStatus = req.nextStatus;
+      const reason = req.transitionReason;
+
+      // The middleware has already looked up the aircraft.
+      if (!aircraft) {
+        return res.status(404).json({
+          status: 'NOT_FOUND',
+          message: 'Aircraft not found.'
+        });
+      }
+
+      // Enforce the permitted transition matrix.
+      const allowedNextStatuses =
+        ALLOWED_TRANSITIONS[aircraft.status] || [];
+
+      if (!allowedNextStatuses.includes(requestedStatus)) {
+        return res.status(409).json({
+          status: 'INVALID_STATUS_TRANSITION',
+          message:
+            `Cannot transition aircraft from ${aircraft.status} ` +
+            `to ${requestedStatus}.`
+        });
+      }
+
+      // Update status and record the retirement timestamp when applicable.
+      const updateData = {
+        status: requestedStatus,
+        ...(requestedStatus === 'RETIRED'
+          ? { retiredAt: new Date() }
+          : {})
+      };
+
+      const updatedAircraft = await prisma.aircraft.update({
+        where: { id: aircraft.id },
+        data: updateData
+      });
+
+      return res.status(200).json({
+        status: 'SUCCESS',
+        message: 'Aircraft status updated successfully.',
+        data: {
+          ...updatedAircraft,
+          previousStatus: aircraft.status,
+          transitionReason: reason
+        }
+      });
+    } catch (error) {
+      console.error('Aircraft status transition failed:', error);
+
+      return res.status(500).json({
+        status: 'ERROR',
+        message: 'Unable to update aircraft status at this time.'
+      });
+    }
+  }
+);
 
 router.post(
   '/',

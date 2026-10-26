@@ -180,9 +180,6 @@ app.get('/api/fleet/aircraft/:tailNumber', requireAuth, async (req, res) => {
   }
 });
 
-
-
-
 // ============================================================================
 // DAY 14: FLEET STATUS TRANSITION API (PATCH /api/fleet/aircraft/:id/status)
 // Restricted: Only Admin & Manager can toggle status
@@ -226,13 +223,6 @@ app.patch('/api/fleet/aircraft/:id/status', requireRole(['ADMIN', 'MANAGER']), v
     });
   }
 });
-
-
-
-
-
-
-
 
 // Start server
 app.listen(PORT, () => {
