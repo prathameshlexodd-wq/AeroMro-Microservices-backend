@@ -26,8 +26,9 @@ function calculateHealthScore(status, overdueCheckCount) {
   return Math.max(0, Math.min(100, score));
 }
 
-async function recalculateAircraftHealth(aircraftId) {
-  const aircraft = await prisma.aircraft.findUnique({
+
+async function recalculateAircraftHealth(aircraftId, db = prisma) {
+  const aircraft = await db.aircraft.findUnique({
     where: { id: aircraftId },
     select: {
       id: true,
@@ -50,7 +51,7 @@ async function recalculateAircraftHealth(aircraftId) {
     overdueCheckCount
   );
 
-  const updatedAircraft = await prisma.aircraft.update({
+  const updatedAircraft = await db.aircraft.update({
     where: { id: aircraft.id },
     data: { healthScore },
     select: {
