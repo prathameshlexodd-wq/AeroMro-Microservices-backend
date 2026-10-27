@@ -9,6 +9,9 @@ const {
 const {
   validateStatusTransition
 } = require('../middleware/statusGuard');
+const {
+  calculateHealthScore
+} = require('../services/aircraftHealth.service');
 const router = express.Router();
 
 const ALLOWED_STATUSES = [
@@ -139,10 +142,31 @@ router.patch(
           : {})
       };
 
-      const updatedAircraft = await prisma.aircraft.update({
-        where: { id: aircraft.id },
-        data: updateData
-      });
+      const updatedAircraft = await prisma.$transaction(
+        async (tx) => {
+          await tx.aircraft.update({
+            where: { id: aircraft.id },
+            data: updateData
+          });
+
+          const overdueCheckCount = await tx.maintenanceCheck.count({
+            where: {
+              aircraftId: aircraft.id,
+              status: 'OVERDUE'
+            }
+          });
+
+          const healthScore = calculateHealthScore(
+            requestedStatus,
+            overdueCheckCount
+          );
+
+          return tx.aircraft.update({
+            where: { id: aircraft.id },
+            data: { healthScore }
+          });
+        }
+      );
 
       return res.status(200).json({
         status: 'SUCCESS',
@@ -181,7 +205,6 @@ router.post(
         totalFlightHours,
         totalCycles,
         status,
-        healthScore,
         icao24,
         registration
       } = req.body;
@@ -272,20 +295,6 @@ router.post(
       }
 
       if (
-        healthScore !== undefined &&
-        (
-          !Number.isInteger(healthScore) ||
-          healthScore < 0 ||
-          healthScore > 100
-        )
-      ) {
-        return res.status(400).json({
-          status: 'VALIDATION_ERROR',
-          message: 'healthScore must be an integer between 0 and 100.'
-        });
-      }
-
-      if (
         status !== undefined &&
         !ALLOWED_STATUSES.includes(status)
       ) {
@@ -309,6 +318,13 @@ router.post(
         });
       }
 
+      const initialStatus = status ?? 'ACTIVE';
+
+      const initialHealthScore = calculateHealthScore(
+        initialStatus,
+        0
+      );
+
       const aircraft = await prisma.aircraft.create({
         data: {
           tailNumber: normalizedTailNumber,
@@ -320,8 +336,8 @@ router.post(
           ...(yearManufactured !== undefined && { yearManufactured }),
           ...(totalFlightHours !== undefined && { totalFlightHours }),
           ...(totalCycles !== undefined && { totalCycles }),
-          ...(status !== undefined && { status }),
-          ...(healthScore !== undefined && { healthScore }),
+          status: initialStatus,
+          healthScore: initialHealthScore,
           ...(icao24 !== undefined && { icao24 }),
           ...(registration !== undefined && { registration })
         }
