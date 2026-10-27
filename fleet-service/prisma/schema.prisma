@@ -16,6 +16,7 @@ enum AircraftStatus {
 
 enum CheckType {
   LINE
+  LINE_CHECK
   A_CHECK
   B_CHECK
   C_CHECK
@@ -46,7 +47,7 @@ model Aircraft {
   serialNumber      String         @unique @map("serial_number")
   yearManufactured  Int?           @map("year_manufactured")
   baseAirport       String         @map("base_airport")
-  totalFlightHours  Decimal        @default(0.0) @db.Decimal(10, 2) @map("total_flight_hours")
+  totalFlightHours  Decimal        @default(0.0) @map("total_flight_hours") @db.Decimal(10, 2)
   totalCycles       Int            @default(0) @map("total_cycles")
   status            AircraftStatus @default(ACTIVE)
   healthScore       Int            @default(100) @map("health_score")
@@ -69,17 +70,17 @@ model FlightLog {
   id           String          @id @default(uuid())
   aircraftId   String          @map("aircraft_id")
   flightNumber String?         @map("flight_number")
-  route        String          // Format: "DEL-BOM"
-  origin       String?         // e.g. "DEL"
-  destination  String?         // e.g. "BOM"
-  flightHours  Decimal         @db.Decimal(5, 2) @map("flight_hours")
+  route        String // Format: "DEL-BOM"
+  origin       String? // e.g. "DEL"
+  destination  String? // e.g. "BOM"
+  flightHours  Decimal         @map("flight_hours") @db.Decimal(5, 2)
   cycles       Int             @default(1)
   flightDate   DateTime        @map("flight_date")
   departedAt   DateTime?       @map("departed_at")
   source       FlightLogSource @default(MANUAL)
   createdAt    DateTime        @default(now()) @map("created_at")
 
-  aircraft     Aircraft        @relation(fields: [aircraftId], references: [id], onDelete: Cascade)
+  aircraft Aircraft @relation(fields: [aircraftId], references: [id], onDelete: Cascade)
 
   @@index([aircraftId, flightDate(sort: Desc)])
   @@map("flight_logs")
@@ -89,16 +90,18 @@ model MaintenanceCheck {
   id                     String      @id @default(uuid())
   aircraftId             String      @map("aircraft_id")
   checkType              CheckType   @map("check_type")
-  dueAtHours             Decimal?    @db.Decimal(10, 2) @map("due_at_hours")
+  intervalHours          Decimal?    @map("interval_hours") @db.Decimal(10, 2)
+  dueAtHours             Decimal?    @map("due_at_hours") @db.Decimal(10, 2)
   dueAtCycles            Int?        @map("due_at_cycles")
   dueAtDate              DateTime?   @map("due_at_date")
+  dueDate                DateTime?   @map("due_date")
   status                 CheckStatus @default(SCHEDULED)
   estimatedDowntimeHours Int?        @map("estimated_downtime_hours")
   completedAt            DateTime?   @map("completed_at")
   notes                  String?
   createdAt              DateTime    @default(now()) @map("created_at")
 
-  aircraft               Aircraft    @relation(fields: [aircraftId], references: [id], onDelete: Cascade)
+  aircraft Aircraft @relation(fields: [aircraftId], references: [id], onDelete: Cascade)
 
   @@index([aircraftId, status])
   @@map("maintenance_checks")
