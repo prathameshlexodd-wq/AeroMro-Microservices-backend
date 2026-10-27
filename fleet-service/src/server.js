@@ -3,9 +3,9 @@ const express = require('express');
 const cors = require('cors');
 const morgan = require('morgan');
 require('dotenv').config();
-const prisma = require('./prisma');
+
 const aircraftRoutes = require('./routes/aircraft.routes');
-const { validateStatusTransition } = require('./middleware/statusGuard');
+
 
 // Day 8: Downstream authentication middleware
 const {
@@ -114,115 +114,18 @@ app.get('/', (req, res) => {
 });
 
 
-// ============================================================================
-// DAY 13: GET SINGLE AIRCRAFT DETAILS 360° PROFILE (Prathamesh)
-// Route: GET /api/fleet/aircraft/:tailNumber
-// Access: Any Authenticated User (Admin, Manager, Technician, QA)
-// ============================================================================
-app.get('/api/fleet/aircraft/:tailNumber', requireAuth, async (req, res) => {
-  try {
-    let { tailNumber } = req.params;
-
-    // 1. Validation & Normalization
-    if (!tailNumber || !tailNumber.trim()) {
-      return res.status(400).json({
-        status: 'BAD_REQUEST',
-        error: 'Tail number parameter is required in URL'
-      });
-    }
-
-    // Always search with sanitized uppercase tail number (e.g. vt-del -> VT-DEL)
-    const normalizedTail = tailNumber.trim().toUpperCase();
-
-    // 2. Fetch Aircraft from PostgreSQL with Nested Relations
-    const aircraft = await prisma.aircraft.findUnique({
-      where: {
-        tailNumber: normalizedTail
-      },
-      include: {
-        // Plane se judi last 5 flights fetch karein (Newest first)
-        flightLogs: {
-          take: 5,
-          orderBy: {
-            flightDate: 'desc'
-          }
-        },
-        // Plane se jude scheduled / due maintenance checks fetch karein
-        maintenanceChecks: {
-          orderBy: {
-            createdAt: 'desc'
-          }
-        }
-      }
-    });
-
-    // 3. Check if aircraft exists
-    if (!aircraft) {
-      return res.status(404).json({
-        status: 'NOT_FOUND',
-        error: `Aircraft with tail number '${normalizedTail}' does not exist in the fleet.`
-      });
-    }
-
-    // 4. Return Complete 360 Profile
-    return res.status(200).json({
-      status: 'SUCCESS ✅',
-      message: `Aircraft profile fetched successfully for ${normalizedTail}`,
-      aircraft: aircraft
-    });
-
-  } catch (error) {
-    console.error('[Fleet Service] Fetch aircraft details error:', error);
-    return res.status(500).json({
-      status: 'SERVER_ERROR',
-      error: 'Failed to retrieve aircraft details due to an internal server error.'
-    });
-  }
+// Global Error Handler
+app.use((err, req, res, next) => {
+  console.error('[Fleet Service Uncaught Error]:', err.stack);
+  res.status(500).json({
+    status: 'SERVER_ERROR',
+    message: 'An unexpected internal error occurred.'
+  });
 });
 
-// ============================================================================
-// DAY 14: FLEET STATUS TRANSITION API (PATCH /api/fleet/aircraft/:id/status)
-// Restricted: Only Admin & Manager can toggle status
-// Flow: requireRole -> validateStatusTransition (Guard) -> Database Update
-// ============================================================================
-app.patch('/api/fleet/aircraft/:id/status', requireRole(['ADMIN', 'MANAGER']), validateStatusTransition, async (req, res) => {
-  try {
-    const nextStatus = req.nextStatus;
-    const reason = req.transitionReason;
-    const targetAircraft = req.targetAircraft;
 
-    const updateData = {
-      status: nextStatus,
-      updatedAt: new Date()
-    };
 
-    if (nextStatus === 'RETIRED') {
-      updateData.retiredAt = new Date();
-    }
 
-    // Update using targetAircraft.id
-    const updatedAircraft = await prisma.aircraft.update({
-      where: { id: targetAircraft.id },
-      data: updateData
-    });
-
-    return res.status(200).json({
-      status: 'SUCCESS ✅',
-      message: `Aircraft ${updatedAircraft.tailNumber} status successfully changed to ${nextStatus}`,
-      previousStatus: targetAircraft.status,
-      currentStatus: updatedAircraft.status,
-      reason: reason || 'Routine operational update',
-      aircraft: updatedAircraft
-    });
-
-  } catch (error) {
-    console.error('[Fleet Service] Status update error:', error);
-    return res.status(500).json({
-      status: 'SERVER_ERROR',
-      error: 'Failed to update aircraft status.'
-    });
-  }
-});
 
 // Start server
 app.listen(PORT, () => {

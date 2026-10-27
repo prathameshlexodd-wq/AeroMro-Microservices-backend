@@ -14,7 +14,7 @@ const validateStatusTransition = async (req, res, next) => {
         status: 'VALIDATION_ERROR',
         error: `A valid 'status' string is required. Allowed values: [${allowedStatuses.join(', ')}]`
       });
-    }
+    } 
 
     const nextStatus = status.trim().toUpperCase();
 
