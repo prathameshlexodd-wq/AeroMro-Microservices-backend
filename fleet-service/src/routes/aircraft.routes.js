@@ -6,7 +6,7 @@ const {
   requireAuth,
   requireRole
 } = require('../middleware/authContext');
-
+const { validateStatusTransition } = require('../middleware/statusGuard');
 const router = express.Router();
 
 const ALLOWED_STATUSES = [
@@ -278,5 +278,146 @@ router.post(
     }
   }
 );
+
+
+
+
+// ============================================================================
+// 3. GET SINGLE AIRCRAFT 360° PROFILE BY TAIL NUMBER
+// Route: GET /api/fleet/aircraft/:tailNumber
+// ============================================================================
+router.get('/:tailNumber', requireAuth, async (req, res) => {
+  try {
+    const { tailNumber } = req.params;
+
+    if (!tailNumber || !tailNumber.trim()) {
+      return res.status(400).json({
+        status: 'VALIDATION_ERROR',
+        message: 'Tail number parameter is required in URL.'
+      });
+    }
+
+    const normalizedTail = tailNumber.trim().toUpperCase();
+
+    const aircraft = await prisma.aircraft.findUnique({
+      where: {
+        tailNumber: normalizedTail
+      },
+      include: {
+        flightLogs: {
+          take: 5,
+          orderBy: {
+            flightDate: 'desc'
+          }
+        },
+        maintenanceChecks: {
+          orderBy: {
+            createdAt: 'desc'
+          }
+        }
+      }
+    });
+
+    if (!aircraft) {
+      return res.status(404).json({
+        status: 'NOT_FOUND',
+        message: `Aircraft with tail number '${normalizedTail}' does not exist in the fleet.`
+      });
+    }
+
+    return res.status(200).json({
+      status: 'SUCCESS',
+      message: `Aircraft profile fetched successfully for ${normalizedTail}`,
+      data: aircraft,
+      aircraft: aircraft // Backwards compatibility
+    });
+  } catch (error) {
+    console.error('[Fleet Service] Fetch aircraft details error:', error);
+    return res.status(500).json({
+      status: 'SERVER_ERROR',
+      message: 'Failed to retrieve aircraft details due to an internal server error.'
+    });
+  }
+});
+
+// ============================================================================
+// 4. FLEET STATUS TRANSITION API
+// Route: PATCH /api/fleet/aircraft/:id/status
+// ============================================================================
+router.patch(
+  '/:id/status',
+  requireRole(['ADMIN', 'MANAGER']),
+  validateStatusTransition,
+  async (req, res) => {
+    try {
+      const nextStatus = req.nextStatus;
+      const reason = req.transitionReason;
+      const targetAircraft = req.targetAircraft;
+
+      const updateData = {
+        status: nextStatus,
+        updatedAt: new Date()
+      };
+
+      if (nextStatus === 'RETIRED') {
+        updateData.retiredAt = new Date();
+      }
+
+      const updatedAircraft = await prisma.aircraft.update({
+        where: { id: targetAircraft.id },
+        data: updateData
+      });
+
+      return res.status(200).json({
+        status: 'SUCCESS',
+        message: `Aircraft ${updatedAircraft.tailNumber} status successfully changed to ${nextStatus}`,
+        previousStatus: targetAircraft.status,
+        currentStatus: updatedAircraft.status,
+        reason: reason || 'Routine operational update',
+        data: updatedAircraft,
+        aircraft: updatedAircraft // Backwards compatibility
+      });
+    } catch (error) {
+      console.error('[Fleet Service] Status update error:', error);
+      return res.status(500).json({
+        status: 'SERVER_ERROR',
+        message: 'Failed to update aircraft status.'
+      });
+    }
+  }
+);
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 module.exports = router;
