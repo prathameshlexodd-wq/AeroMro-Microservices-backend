@@ -5,7 +5,7 @@ const morgan = require('morgan');
 require('dotenv').config();
 
 const aircraftRoutes = require('./routes/aircraft.routes');
-
+const maintenanceRoutes = require('./routes/maintenance.routes');
 
 // Day 8: Downstream authentication middleware
 const {
@@ -23,6 +23,7 @@ app.use(express.json());
 app.use(morgan('dev'));
 app.use(authContext);
 app.use('/api/fleet/aircraft', aircraftRoutes);
+app.use('/api/fleet/maintenance', maintenanceRoutes);
 
 // Gateway-compatible health route
 app.get('/api/fleet/health', (req, res) => {
@@ -122,10 +123,6 @@ app.use((err, req, res, next) => {
     message: 'An unexpected internal error occurred.'
   });
 });
-
-
-
-
 
 // Start server
 app.listen(PORT, () => {
