@@ -76,6 +76,7 @@ model FlightLog {
   flightHours  Decimal         @map("flight_hours") @db.Decimal(5, 2)
   cycles       Int             @default(1)
   flightDate   DateTime        @map("flight_date")
+  arrivedAt    DateTime?       @map("arrived_at")
   departedAt   DateTime?       @map("departed_at")
   source       FlightLogSource @default(MANUAL)
   createdAt    DateTime        @default(now()) @map("created_at")
