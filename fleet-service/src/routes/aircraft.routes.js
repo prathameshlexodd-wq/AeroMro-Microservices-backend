@@ -10,7 +10,8 @@ const {
 } = require('../middleware/statusGuard');
 const {
   calculateHealthScore,
-  recalculateAircraftHealth
+  recalculateAircraftHealth,
+  getAircraftHealthBreakdown
 } = require('../services/aircraftHealth.service');
 
 const router = express.Router();
@@ -567,4 +568,142 @@ router.post(
   }
 );
 
-module.exports = router;
+
+// ============================================================================
+// 6. GET AIRCRAFT HEALTH BREAKDOWN & AIRWORTHINESS TIER (Day 15 Dev 2)
+// Route: GET /api/fleet/aircraft/:id/health
+// Access: Any Authenticated User (Admin, Manager, Technician, QA)
+// ============================================================================
+router.get('/:id/health', requireAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!id || !id.trim()) {
+      return res.status(400).json({
+        status: 'VALIDATION_ERROR',
+        message: 'Aircraft ID or Tail Number parameter is required in URL.'
+      });
+    }
+
+    // Supports both UUID and Tail Number (e.g. VT-IND-101)
+    const healthBreakdown = await getAircraftHealthBreakdown(id.trim());
+
+    return res.status(200).json({
+      status: 'SUCCESS',
+      message: `Health score breakdown retrieved successfully for ${healthBreakdown.tailNumber}`,
+      data: healthBreakdown
+    });
+  } catch (error) {
+    if (error.message.includes('not found')) {
+      return res.status(404).json({
+        status: 'NOT_FOUND',
+        message: error.message
+      });
+    }
+
+    console.error('[Fleet Service] Health breakdown error:', error);
+    return res.status(500).json({
+      status: 'SERVER_ERROR',
+      message: 'Failed to retrieve aircraft health breakdown.'
+    });
+  }
+});
+
+// ============================================================================
+// 7. MANUAL AIRCRAFT HEALTH RECALCULATION & AUDIT SYNC (Day 15 Dev 2)
+// Route: POST /api/fleet/aircraft/:id/health/recalculate
+// Access: Restricted to ADMIN, MANAGER
+// ============================================================================
+router.post(
+  '/:id/health/recalculate',
+  requireAuth,
+  requireRole(['ADMIN', 'MANAGER']),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      if (!id || !id.trim()) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'Aircraft ID or Tail Number parameter is required.'
+        });
+      }
+
+      // Smart lookup: Check if identifier is a Tail Number or UUID
+      const aircraft = await prisma.aircraft.findFirst({
+        where: {
+          OR: [
+            { id: id.trim() },
+            { tailNumber: id.trim().toUpperCase() }
+          ]
+        },
+        select: { id: true, tailNumber: true }
+      });
+
+      if (!aircraft) {
+        return res.status(404).json({
+          status: 'NOT_FOUND',
+          message: `Aircraft '${id}' does not exist in fleet database.`
+        });
+      }
+
+      // Execute recalculation logic and sync with PostgreSQL
+      const updatedHealth = await recalculateAircraftHealth(aircraft.id);
+
+      return res.status(200).json({
+        status: 'SUCCESS',
+        message: `Health score recalculated and synced for ${aircraft.tailNumber}`,
+        data: updatedHealth
+      });
+    } catch (error) {
+      console.error('[Fleet Service] Health recalculation failed:', error);
+      return res.status(500).json({
+        status: 'SERVER_ERROR',
+        message: 'Failed to recalculate aircraft health score.'
+      });
+    }
+  }
+);
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+module.exports = router; 

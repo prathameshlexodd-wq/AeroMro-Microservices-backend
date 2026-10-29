@@ -297,4 +297,131 @@ router.get(
   }
 );
 
+
+// ============================================================================
+// DAY 17 (Dev 2): GET ALL MAINTENANCE CHECKS FOR AN AIRCRAFT
+// Route: GET /api/fleet/maintenance/aircraft/:id
+// Features:
+//   - Smart Lookup: Accepts both Tail Number (e.g. "VT-IND-101") OR UUID
+//   - Filter Support: Optional query params (?status=OVERDUE, ?checkType=A_CHECK)
+//   - Summary Counters: Total, Scheduled, Due, Overdue & Completed stats
+// Access: All Authenticated Users (Admin, Manager, Technician, QA)
+// ============================================================================
+router.get(
+  '/aircraft/:id',
+  requireAuth,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { status, checkType } = req.query;
+
+      // 1. Validation: Identifier empty toh nahi hai
+      if (!id || !id.trim()) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'Aircraft ID or Tail Number parameter is required in URL.'
+        });
+      }
+
+      const normalized = id.trim();
+
+      // 2. Smart Lookup: Check karein agar input UUID hai ya Tail Number (e.g. VT-IND-101)
+      const aircraft = await prisma.aircraft.findFirst({
+        where: {
+          OR: [
+            { id: normalized },
+            { tailNumber: normalized.toUpperCase() }
+          ]
+        },
+        select: {
+          id: true,
+          tailNumber: true,
+          model: true,
+          manufacturer: true,
+          baseAirport: true,
+          status: true,
+          healthScore: true,
+          totalFlightHours: true,
+          totalCycles: true
+        }
+      });
+
+      // 3. Agar aircraft nahi mila
+      if (!aircraft) {
+        return res.status(404).json({
+          status: 'NOT_FOUND',
+          message: `Aircraft '${normalized}' does not exist in fleet database.`
+        });
+      }
+
+      // 4. Optional Filters build karein (status & checkType)
+      const whereClause = {
+        aircraftId: aircraft.id
+      };
+
+      if (status && typeof status === 'string') {
+        const upperStatus = status.trim().toUpperCase();
+        const allowedStatuses = ['SCHEDULED', 'DUE', 'OVERDUE', 'IN_PROGRESS', 'COMPLETED'];
+        if (allowedStatuses.includes(upperStatus)) {
+          whereClause.status = upperStatus;
+        }
+      }
+
+      if (checkType && typeof checkType === 'string') {
+        const upperType = checkType.trim().toUpperCase();
+        if (ALLOWED_CHECK_TYPES.includes(upperType)) {
+          whereClause.checkType = upperType;
+        }
+      }
+
+      // 5. Database se maintenance checks fetch karein
+      const checks = await prisma.maintenanceCheck.findMany({
+        where: whereClause,
+        orderBy: [
+          { status: 'asc' },      // Priority sorting
+          { dueAtHours: 'asc' },   // Pehle aane wale hours pehle
+          { createdAt: 'desc' }
+        ]
+      });
+
+      // 6. Summary metrics calculate karein (Dashboard KPIs ke liye)
+      const allChecksForAircraft = await prisma.maintenanceCheck.findMany({
+        where: { aircraftId: aircraft.id },
+        select: { status: true }
+      });
+
+      const summary = {
+        totalChecks: allChecksForAircraft.length,
+        scheduled: allChecksForAircraft.filter(c => c.status === 'SCHEDULED').length,
+        due: allChecksForAircraft.filter(c => c.status === 'DUE').length,
+        overdue: allChecksForAircraft.filter(c => c.status === 'OVERDUE').length,
+        inProgress: allChecksForAircraft.filter(c => c.status === 'IN_PROGRESS').length,
+        completed: allChecksForAircraft.filter(c => c.status === 'COMPLETED').length
+      };
+
+      // 7. Success Response bhejhein
+      return res.status(200).json({
+        status: 'SUCCESS',
+        message: `Maintenance checks retrieved successfully for ${aircraft.tailNumber}`,
+        data: {
+          aircraft,
+          summary,
+          checks
+        }
+      });
+
+    } catch (error) {
+      console.error('[Fleet Service] Fetch aircraft maintenance checks error:', error);
+      return res.status(500).json({
+        status: 'SERVER_ERROR',
+        message: 'Failed to retrieve aircraft maintenance checks.'
+      });
+    }
+  }
+);
+
+
+
+
+
 module.exports = router;
