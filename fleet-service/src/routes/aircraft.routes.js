@@ -409,6 +409,7 @@ router.post(
         cycles = 1,
         flightDate,
         departedAt,
+        arrivedAt,
         source
       } = req.body;
 
@@ -466,6 +467,23 @@ router.post(
         }
       }
 
+      let parsedArrivedAt;
+
+      if (arrivedAt !== undefined && arrivedAt !== null) {
+        parsedArrivedAt = new Date(arrivedAt);
+
+        if (
+          typeof arrivedAt !== 'string' ||
+          !arrivedAt.trim() ||
+          Number.isNaN(parsedArrivedAt.getTime())
+        ) {
+          return res.status(400).json({
+            status: 'VALIDATION_ERROR',
+            message: 'arrivedAt must be a valid date string.'
+          });
+        }
+      }
+
       const allowedSources = ['MANUAL', 'ACARS', 'IMPORT'];
       if (source !== undefined && !allowedSources.includes(source)) {
         return res.status(400).json({
@@ -507,6 +525,7 @@ router.post(
             ...(origin !== undefined && { origin: origin.trim() }),
             ...(destination !== undefined && { destination: destination.trim() }),
             ...(parsedDepartedAt && { departedAt: parsedDepartedAt }),
+            ...(parsedArrivedAt && { arrivedAt: parsedArrivedAt }),
             ...(source !== undefined && { source })
           }
         });
