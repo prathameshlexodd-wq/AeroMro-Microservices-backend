@@ -68,7 +68,82 @@ async function recalculateAircraftHealth(aircraftId, db = prisma) {
   };
 }
 
+/**
+ * DAY 15 (Dev 2): Get comprehensive health score breakdown with airworthiness rating
+ * @param {string} identifier Aircraft UUID or Tail Number
+ * @param {object} db Prisma client or transaction instance
+ */
+async function getAircraftHealthBreakdown(identifier, db = prisma) {
+  // 1. Fetch Aircraft along with overdue checks
+  const aircraft = await db.aircraft.findFirst({
+    where: {
+      OR: [
+        { id: identifier },
+        { tailNumber: identifier.trim().toUpperCase() }
+      ]
+    },
+    select: {
+      id: true,
+      tailNumber: true,
+      status: true,
+      healthScore: true,
+      totalFlightHours: true,
+      totalCycles: true,
+      maintenanceChecks: {
+        where: { status: 'OVERDUE' },
+        select: {
+          id: true,
+          checkType: true,
+          status: true,
+          dueAtHours: true,
+          dueAtDate: true
+        }
+      }
+    }
+  });
+
+  if (!aircraft) {
+    throw new Error(`Aircraft '${identifier}' not found.`);
+  }
+
+  // 2. Compute point deductions
+  const overdueCount = aircraft.maintenanceChecks.length;
+  const overdueDeduction = overdueCount * OVERDUE_CHECK_PENALTY;
+  const statusDeduction = aircraft.status === 'GROUNDED' ? GROUNDED_PENALTY : 0;
+  const totalDeductions = overdueDeduction + statusDeduction;
+
+  const computedScore = Math.max(0, Math.min(100, BASE_HEALTH_SCORE - totalDeductions));
+
+  // 3. Aviation Airworthiness Tier Rating
+  let rating = 'AIRWORTHY'; // Green: 90-100
+  if (computedScore < 70) {
+    rating = 'CRITICAL';    // Red: <70
+  } else if (computedScore < 90) {
+    rating = 'CAUTION';     // Amber: 70-89
+  }
+
+  // 4. Return complete breakdown
+  return {
+    aircraftId: aircraft.id,
+    tailNumber: aircraft.tailNumber,
+    currentStatus: aircraft.status,
+    healthScore: computedScore,
+    airworthinessRating: rating,
+    breakdown: {
+      baseScore: BASE_HEALTH_SCORE,
+      deductions: {
+        statusPenalty: statusDeduction,
+        overdueChecksPenalty: overdueDeduction,
+        overdueCheckCount: overdueCount
+      },
+      totalDeductions: totalDeductions
+    },
+    overdueChecks: aircraft.maintenanceChecks
+  };
+}
+
 module.exports = {
   calculateHealthScore,
-  recalculateAircraftHealth
+  recalculateAircraftHealth,
+  getAircraftHealthBreakdown
 };
