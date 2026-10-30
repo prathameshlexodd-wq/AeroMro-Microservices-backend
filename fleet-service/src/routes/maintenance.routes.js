@@ -8,6 +8,15 @@ const {
   requireRole
 } = require('../middleware/authContext');
 
+const {
+  updateAircraftMaintenanceDueStatus,
+  syncAllFleetDueStatuses
+} = require('../services/maintenanceDueEngine.service');
+
+
+
+
+
 const router = express.Router();
 
 const ALLOWED_CHECK_TYPES = [
@@ -415,6 +424,83 @@ router.get(
       return res.status(500).json({
         status: 'SERVER_ERROR',
         message: 'Failed to retrieve aircraft maintenance checks.'
+      });
+    }
+  }
+);
+
+
+// ============================================================================
+// DAY 18 (Dev 2): AUTOMATED MAINTENANCE CHECK UPDATER API
+// Route: POST /api/fleet/maintenance/aircraft/:id/sync-due-status
+// Features:
+//   - If remainingHours <= 0, automatically flips status to DUE or OVERDUE
+//   - Supports Tail Number (VT-IND-101) or UUID
+//   - Auto-recalculates aircraft health score
+// Access: Restricted to ADMIN, MANAGER, TECHNICIAN
+// ============================================================================
+router.post(
+  '/aircraft/:id/sync-due-status',
+  requireAuth,
+  requireRole(['ADMIN', 'MANAGER', 'TECHNICIAN']),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      if (!id || !id.trim()) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'Aircraft ID or Tail Number parameter is required.'
+        });
+      }
+
+      const result = await updateAircraftMaintenanceDueStatus(id.trim());
+
+      return res.status(200).json({
+        status: 'SUCCESS',
+        message: `Maintenance due statuses evaluated and updated for ${result.tailNumber}.`,
+        data: result
+      });
+    } catch (error) {
+      if (error.message.includes('not found')) {
+        return res.status(404).json({
+          status: 'NOT_FOUND',
+          message: error.message
+        });
+      }
+
+      console.error('[Fleet Service] Sync due status error:', error);
+      return res.status(500).json({
+        status: 'SERVER_ERROR',
+        message: 'Failed to evaluate maintenance due status.'
+      });
+    }
+  }
+);
+
+// ============================================================================
+// DAY 18 (Dev 2): FLEET-WIDE BATCH DUE ENGINE SYNC
+// Route: POST /api/fleet/maintenance/sync-all-due
+// Access: Restricted to ADMIN, MANAGER
+// ============================================================================
+router.post(
+  '/sync-all-due',
+  requireAuth,
+  requireRole(['ADMIN', 'MANAGER']),
+  async (req, res) => {
+    try {
+      const batchResult = await syncAllFleetDueStatuses();
+
+      return res.status(200).json({
+        status: 'SUCCESS',
+        message: 'Fleet-wide maintenance due statuses evaluated successfully.',
+        data: batchResult
+      });
+    } catch (error) {
+      console.error('[Fleet Service] Fleet batch sync error:', error);
+      return res.status(500).json({
+        status: 'SERVER_ERROR',
+        message: 'Failed to execute fleet-wide maintenance due sync.'
       });
     }
   }

@@ -83,6 +83,11 @@ model FlightLog {
 
   aircraft Aircraft @relation(fields: [aircraftId], references: [id], onDelete: Cascade)
 
+// ==================================
+// day 19 dev2 dedicated query indexes
+// ===================================
+  @@index([aircraftId])
+  @@index([flightDate])
   @@index([aircraftId, flightDate(sort: Desc)])
   @@map("flight_logs")
 }
