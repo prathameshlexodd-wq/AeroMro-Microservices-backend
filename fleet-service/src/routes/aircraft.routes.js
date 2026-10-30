@@ -391,7 +391,234 @@ router.patch(
 );
 
 // ============================================================================
-// 5. RECORD FLIGHT LOG FOR AIRCRAFT
+// 5. GET FLIGHT HISTORY FOR A SPECIFIC AIRCRAFT
+// Supports: Search, Filtering and Pagination
+// Route: GET /api/fleet/aircraft/:id/flight-logs
+// ============================================================================
+router.get('/:id/flight-logs', requireAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const {
+      page = '1',
+      limit = '10',
+      flightNumber,
+      route,
+      origin,
+      destination,
+      source,
+      startDate,
+      endDate
+    } = req.query;
+
+    // Step 1: Validate aircraft ID
+    if (!id || !id.trim()) {
+      return res.status(400).json({
+        status: 'VALIDATION_ERROR',
+        message: 'Aircraft ID is required in URL.'
+      });
+    }
+
+    // Step 2: Validate pagination parameters
+    const pageNumber = Number(page);
+    const pageSize = Number(limit);
+
+    if (
+      typeof page !== 'string' ||
+      typeof limit !== 'string' ||
+      !Number.isInteger(pageNumber) ||
+      pageNumber < 1 ||
+      !Number.isInteger(pageSize) ||
+      pageSize < 1 ||
+      pageSize > 100
+    ) {
+      return res.status(400).json({
+        status: 'VALIDATION_ERROR',
+        message: 'page must be a positive integer and limit must be between 1 and 100.'
+      });
+    }
+
+    // Step 3: Validate source
+    if (
+      source !== undefined &&
+      (
+        typeof source !== 'string' ||
+        !['MANUAL', 'TRACKING'].includes(source.trim().toUpperCase())
+      )
+    ) {
+      return res.status(400).json({
+        status: 'VALIDATION_ERROR',
+        message: 'source must be either MANUAL or TRACKING.'
+      });
+    }
+
+    // Step 4: Validate date format (YYYY-MM-DD)
+    const isValidDate = (value) => {
+      if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return false;
+      }
+
+      const date = new Date(`${value}T00:00:00.000Z`);
+
+      return (
+        !Number.isNaN(date.getTime()) &&
+        date.toISOString().slice(0, 10) === value
+      );
+    };
+
+    if (
+      (startDate !== undefined && !isValidDate(startDate)) ||
+      (endDate !== undefined && !isValidDate(endDate))
+    ) {
+      return res.status(400).json({
+        status: 'VALIDATION_ERROR',
+        message: 'startDate and endDate must use a valid YYYY-MM-DD date format.'
+      });
+    }
+
+    if (
+      startDate !== undefined &&
+      endDate !== undefined &&
+      startDate > endDate
+    ) {
+      return res.status(400).json({
+        status: 'VALIDATION_ERROR',
+        message: 'startDate cannot be later than endDate.'
+      });
+    }
+
+    // Step 5: Check whether the aircraft exists
+    const aircraft = await prisma.aircraft.findUnique({
+      where: {
+        id: id.trim()
+      },
+      select: {
+        id: true,
+        tailNumber: true
+      }
+    });
+
+    if (!aircraft) {
+      return res.status(404).json({
+        status: 'NOT_FOUND',
+        message: 'Aircraft not found.'
+      });
+    }
+
+    // Step 6: Build dynamic Prisma filter
+    const where = {
+      aircraftId: aircraft.id
+    };
+
+    if (flightNumber && typeof flightNumber === 'string' && flightNumber.trim()) {
+      where.flightNumber = {
+        contains: flightNumber.trim(),
+        mode: 'insensitive'
+      };
+    }
+
+    if (route && typeof route === 'string' && route.trim()) {
+      where.route = {
+        contains: route.trim(),
+        mode: 'insensitive'
+      };
+    }
+
+    if (origin && typeof origin === 'string' && origin.trim()) {
+      where.origin = {
+        equals: origin.trim(),
+        mode: 'insensitive'
+      };
+    }
+
+    if (destination && typeof destination === 'string' && destination.trim()) {
+      where.destination = {
+        equals: destination.trim(),
+        mode: 'insensitive'
+      };
+    }
+
+    if (source) {
+      where.source = source.trim().toUpperCase();
+    }
+
+    // Step 7: Build flight date range filter
+    if (startDate || endDate) {
+      where.flightDate = {};
+
+      if (startDate) {
+        where.flightDate.gte = new Date(`${startDate}T00:00:00.000Z`);
+      }
+
+      if (endDate) {
+        const endExclusive = new Date(`${endDate}T00:00:00.000Z`);
+        endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
+
+        where.flightDate.lt = endExclusive;
+      }
+    }
+
+    // Step 8: Calculate pagination offset
+    const skip = (pageNumber - 1) * pageSize;
+
+    // Step 9: Retrieve filtered flight logs and total count
+    const [flightLogs, totalRecords] = await Promise.all([
+      prisma.flightLog.findMany({
+        where,
+        skip,
+        take: pageSize,
+        orderBy: [
+          { flightDate: 'desc' },
+          { createdAt: 'desc' },
+          { id: 'desc' }
+        ]
+      }),
+
+      prisma.flightLog.count({
+        where
+      })
+    ]);
+
+    // Step 10: Return filtered and paginated results
+    return res.status(200).json({
+      status: 'SUCCESS',
+      message: `Flight history retrieved successfully for ${aircraft.tailNumber}.`,
+      data: {
+        aircraft: {
+          id: aircraft.id,
+          tailNumber: aircraft.tailNumber
+        },
+        flightLogs
+      },
+      filters: {
+        flightNumber: flightNumber || null,
+        route: route || null,
+        origin: origin || null,
+        destination: destination || null,
+        source: source ? source.trim().toUpperCase() : null,
+        startDate: startDate || null,
+        endDate: endDate || null
+      },
+      pagination: {
+        page: pageNumber,
+        limit: pageSize,
+        totalRecords,
+        totalPages: Math.ceil(totalRecords / pageSize)
+      }
+    });
+
+  } catch (error) {
+    console.error('Flight history retrieval failed:', error);
+
+    return res.status(500).json({
+      status: 'ERROR',
+      message: 'Unable to retrieve flight history at this time.'
+    });
+  }
+});
+
+// ============================================================================
+// 6. RECORD FLIGHT LOG FOR AIRCRAFT
 // Route: POST /api/fleet/aircraft/:id/flight-logs
 // ============================================================================
 router.post(
@@ -570,7 +797,7 @@ router.post(
 
 
 // ============================================================================
-// 6. GET AIRCRAFT HEALTH BREAKDOWN & AIRWORTHINESS TIER (Day 15 Dev 2)
+// 7. GET AIRCRAFT HEALTH BREAKDOWN & AIRWORTHINESS TIER (Day 15 Dev 2)
 // Route: GET /api/fleet/aircraft/:id/health
 // Access: Any Authenticated User (Admin, Manager, Technician, QA)
 // ============================================================================
@@ -610,7 +837,7 @@ router.get('/:id/health', requireAuth, async (req, res) => {
 });
 
 // ============================================================================
-// 7. MANUAL AIRCRAFT HEALTH RECALCULATION & AUDIT SYNC (Day 15 Dev 2)
+// 8. MANUAL AIRCRAFT HEALTH RECALCULATION & AUDIT SYNC (Day 15 Dev 2)
 // Route: POST /api/fleet/aircraft/:id/health/recalculate
 // Access: Restricted to ADMIN, MANAGER
 // ============================================================================
@@ -664,46 +891,5 @@ router.post(
     }
   }
 );
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 module.exports = router; 
