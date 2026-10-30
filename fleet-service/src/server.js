@@ -126,7 +126,12 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Start server
-app.listen(PORT, () => {
-  console.log(`Fleet Service running on http://localhost:${PORT}`);
-});
+// Start server only when this file is executed directly.
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Fleet Service running on http://localhost:${PORT}`);
+  });
+}
+
+// Export Express app for automated testing.
+module.exports = app;
