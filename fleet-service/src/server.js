@@ -7,6 +7,7 @@ require('dotenv').config();
 const aircraftRoutes = require('./routes/aircraft.routes');
 const maintenanceRoutes = require('./routes/maintenance.routes');
 const flightsRoutes = require('./routes/flights.routes');
+const dashboardRoutes = require('./routes/dashboard.routes');
 
 // Day 8: Downstream authentication middleware
 const {
@@ -26,6 +27,7 @@ app.use(authContext);
 app.use('/api/fleet/aircraft', aircraftRoutes);
 app.use('/api/fleet/maintenance', maintenanceRoutes);
 app.use('/api/fleet/flights', flightsRoutes);
+app.use('/api/fleet/dashboard', dashboardRoutes);
 
 // Gateway-compatible health route
 app.get('/api/fleet/health', (req, res) => {
