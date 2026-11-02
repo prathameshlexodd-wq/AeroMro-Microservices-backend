@@ -486,11 +486,14 @@ router.get('/:id/flight-logs', requireAuth, async (req, res) => {
         message: 'startDate cannot be later than endDate.'
       });
     }
-
-    // Step 5: Check whether the aircraft exists
-    const aircraft = await prisma.aircraft.findUnique({
+    // Step 5: Check whether the aircraft exists (supports UUID or Tail Number)
+    const normalizedIdentifier = id.trim();
+    const aircraft = await prisma.aircraft.findFirst({
       where: {
-        id: id.trim()
+        OR: [
+          { id: normalizedIdentifier },
+          { tailNumber: normalizedIdentifier.toUpperCase() }
+        ]
       },
       select: {
         id: true,

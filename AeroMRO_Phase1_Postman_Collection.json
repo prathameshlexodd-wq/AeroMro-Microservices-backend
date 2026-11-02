@@ -1,8 +1,8 @@
 {
   "info": {
     "_postman_id": "aeromro-phase1-consolidated",
-    "name": "AeroMRO - Phase 1 Consolidated Gateway & Services",
-    "description": "Complete Phase 1 Postman Collection covering Authentication, Reverse Proxy Routing, and Downstream Header Injection for AeroMRO microservices.",
+    "name": "AeroMRO - Consolidated API Suite (Gateway, Fleet & Work Order)",
+    "description": "Complete Postman Collection for AeroMRO microservices: Authentication, Fleet & Flight Operations, Maintenance Due Engine, Anti-Spoofing Security, and Work Orders.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -14,6 +14,11 @@
     {
       "key": "jwt_token",
       "value": "",
+      "type": "string"
+    },
+    {
+      "key": "tail_number",
+      "value": "VT-IND-101",
       "type": "string"
     }
   ],
@@ -120,153 +125,795 @@
       ]
     },
     {
-      "name": "2. Fleet Service via Gateway Proxy (:5000 -> :5001)",
+      "name": "2. Fleet & Flight Operations Service via Gateway Proxy (:5000 -> :5001)",
       "item": [
         {
-          "name": "Fleet Service - WhoAmI (Context Reader)",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{jwt_token}}",
-                  "type": "string"
+          "name": "A. Aircraft Onboarding & Status Management",
+          "item": [
+            {
+              "name": "List All Aircraft (Paginated & Filter)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/aircraft?page=1&limit=10&status=ACTIVE",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "aircraft"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "description": "Page number"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "10",
+                      "description": "Items per page"
+                    },
+                    {
+                      "key": "status",
+                      "value": "ACTIVE",
+                      "description": "Filter by ACTIVE, IN_MAINTENANCE, GROUNDED, or RETIRED"
+                    }
+                  ]
                 }
-              ]
+              }
             },
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{gateway_url}}/api/fleet/debug/whoami",
-              "host": [
-                "{{gateway_url}}"
-              ],
-              "path": [
-                "api",
-                "fleet",
-                "debug",
-                "whoami"
-              ]
+            {
+              "name": "Onboard / Register New Aircraft",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"tailNumber\": \"VT-AERO-202\",\n  \"model\": \"A320neo\",\n  \"manufacturer\": \"Airbus\",\n  \"serialNumber\": \"MSN-998822\",\n  \"baseAirport\": \"BOM\",\n  \"engineType\": \"CFM LEAP-1A\",\n  \"yearManufactured\": 2023,\n  \"totalFlightHours\": 1250.5,\n  \"totalCycles\": 580,\n  \"status\": \"ACTIVE\"\n}"
+                },
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/aircraft",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "aircraft"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Get Single Aircraft 360 Profile",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/aircraft/{{tail_number}}",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "aircraft",
+                    "{{tail_number}}"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Update Aircraft Operational Status (State-Machine Transition)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"IN_MAINTENANCE\",\n  \"reason\": \"Scheduled A-Check maintenance interval threshold reached\"\n}"
+                },
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/aircraft/{{tail_number}}/status",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "aircraft",
+                    "{{tail_number}}",
+                    "status"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Get Aircraft Real-Time Health Score (0-100)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/aircraft/{{tail_number}}/health",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "aircraft",
+                    "{{tail_number}}",
+                    "health"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Recalculate Aircraft Health Score",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/aircraft/{{tail_number}}/health/recalculate",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "aircraft",
+                    "{{tail_number}}",
+                    "health",
+                    "recalculate"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Test 404 Aircraft Not Found",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/aircraft/VT-NOT-FOUND",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "aircraft",
+                    "VT-NOT-FOUND"
+                  ]
+                }
+              }
             }
-          }
+          ]
         },
         {
-          "name": "Fleet Service - Protected Any (Requires Gateway Auth)",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{jwt_token}}",
-                  "type": "string"
+          "name": "B. Flight Operations & Flight Hour Accumulation",
+          "item": [
+            {
+              "name": "Record Completed Flight Leg (Auto-Accumulate Hours & Cycles)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"aircraftId\": \"{{tail_number}}\",\n  \"flightNumber\": \"6E-402\",\n  \"route\": \"DEL-BOM\",\n  \"origin\": \"DEL\",\n  \"destination\": \"BOM\",\n  \"flightHours\": 2.25,\n  \"cycles\": 1,\n  \"flightDate\": \"2026-10-30\",\n  \"departedAt\": \"2026-10-30T08:00:00.000Z\",\n  \"arrivedAt\": \"2026-10-30T10:15:00.000Z\"\n}"
+                },
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/flights",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "flights"
+                  ]
                 }
-              ]
+              }
             },
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{gateway_url}}/api/fleet/debug/protected-any",
-              "host": [
-                "{{gateway_url}}"
-              ],
-              "path": [
-                "api",
-                "fleet",
-                "debug",
-                "protected-any"
-              ]
+            {
+              "name": "Add Flight Log to Specific Aircraft (Sub-resource)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"flightNumber\": \"AI-101\",\n  \"origin\": \"BOM\",\n  \"destination\": \"BLR\",\n  \"flightHours\": 1.75,\n  \"cycles\": 1,\n  \"flightDate\": \"2026-10-30\"\n}"
+                },
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/aircraft/{{tail_number}}/flight-logs",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "aircraft",
+                    "{{tail_number}}",
+                    "flight-logs"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Day 22 (Dev 1): Global Flight History & Search (GET /api/fleet/flights)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/flights?page=1&limit=10",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "flights"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "description": "Page number"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "10",
+                      "description": "Records per page (1-100)"
+                    }
+                  ]
+                },
+                "description": "Day 22 Dev 1: Global flight logs query across all aircraft in the fleet."
+              }
+            },
+            {
+              "name": "Day 22 (Dev 1): Filter Flights by Tail Number & Route",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/flights?tailNumber={{tail_number}}&route=DEL-BOM",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "flights"
+                  ],
+                  "query": [
+                    {
+                      "key": "tailNumber",
+                      "value": "{{tail_number}}",
+                      "description": "Filter by Aircraft Tail Number"
+                    },
+                    {
+                      "key": "route",
+                      "value": "DEL-BOM",
+                      "description": "Filter by Route (case-insensitive substring match)"
+                    }
+                  ]
+                },
+                "description": "Day 22 Dev 1: Search flight logs filtered by specific aircraft tail number and flight route."
+              }
+            },
+            {
+              "name": "Day 22 (Dev 1): Filter Flights by Date Range",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/flights?startDate=2026-10-01&endDate=2026-10-31",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "flights"
+                  ],
+                  "query": [
+                    {
+                      "key": "startDate",
+                      "value": "2026-10-01",
+                      "description": "Filter flightDate >= startDate"
+                    },
+                    {
+                      "key": "endDate",
+                      "value": "2026-10-31",
+                      "description": "Filter flightDate <= endDate (end-of-day)"
+                    }
+                  ]
+                },
+                "description": "Day 22 Dev 1: Filter flight logs within a specific calendar date range."
+              }
+            },
+            {
+              "name": "Day 22 (Dev 1): Aircraft Flight Logs (Sub-resource)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/aircraft/{{tail_number}}/flight-logs?page=1&limit=10",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "aircraft",
+                    "{{tail_number}}",
+                    "flight-logs"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "10"
+                    }
+                  ]
+                },
+                "description": "Day 22 Dev 1: Flight logs for an individual aircraft by Tail Number or UUID."
+              }
+            },
+            {
+              "name": "Day 22 (Dev 2): Latest 10 Flights for Aircraft",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/flights/{{tail_number}}/recent",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "flights",
+                    "{{tail_number}}",
+                    "recent"
+                  ]
+                },
+                "description": "Day 22 Dev 2: Retrieves the latest 10 flight records for a given aircraft by Tail Number or UUID."
+              }
             }
-          }
+          ]
         },
         {
-          "name": "Fleet Service - Manager / Admin Only (RBAC)",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{jwt_token}}",
-                  "type": "string"
+          "name": "C. Maintenance Checks & Due Calculation Engine",
+          "item": [
+            {
+              "name": "Get Aircraft Maintenance Checks with KPI Summary",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/maintenance/aircraft/{{tail_number}}?status=OVERDUE&checkType=A_CHECK",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "maintenance",
+                    "aircraft",
+                    "{{tail_number}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "OVERDUE",
+                      "description": "Filter by SCHEDULED, DUE, OVERDUE, COMPLETED"
+                    },
+                    {
+                      "key": "checkType",
+                      "value": "A_CHECK",
+                      "description": "Filter by LINE, A_CHECK, B_CHECK, C_CHECK, etc."
+                    }
+                  ]
                 }
-              ]
+              }
             },
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{gateway_url}}/api/fleet/debug/manager-only",
-              "host": [
-                "{{gateway_url}}"
-              ],
-              "path": [
-                "api",
-                "fleet",
-                "debug",
-                "manager-only"
-              ]
+            {
+              "name": "Get Remaining Flight Hours Before Next Due Check",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/maintenance/aircraft/{{tail_number}}/remaining-hours",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "maintenance",
+                    "aircraft",
+                    "{{tail_number}}",
+                    "remaining-hours"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Schedule New Maintenance Check",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"aircraftId\": \"{{tail_number}}\",\n  \"checkType\": \"A_CHECK\",\n  \"intervalHours\": 500,\n  \"dueAtHours\": 2500,\n  \"dueAtCycles\": 1200,\n  \"dueAtDate\": \"2026-12-01T00:00:00.000Z\"\n}"
+                },
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/maintenance",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "maintenance"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Sync & Evaluate Due Status for Single Aircraft",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/maintenance/aircraft/{{tail_number}}/sync-due-status",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "maintenance",
+                    "aircraft",
+                    "{{tail_number}}",
+                    "sync-due-status"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Evaluate Fleet-Wide Maintenance Due Statuses (Batch)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/maintenance/sync-all-due",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "maintenance",
+                    "sync-all-due"
+                  ]
+                }
+              }
             }
-          }
+          ]
         },
         {
-          "name": "Day 13: Get Single Aircraft 360 Profile (Dev 2)",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{jwt_token}}",
-                  "type": "string"
+          "name": "D. Downstream Context & RBAC Verification",
+          "item": [
+            {
+              "name": "Fleet Service - WhoAmI (Context Reader)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/debug/whoami",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "debug",
+                    "whoami"
+                  ]
                 }
-              ]
+              }
             },
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{gateway_url}}/api/fleet/aircraft/VT-IND-101",
-              "host": [
-                "{{gateway_url}}"
-              ],
-              "path": [
-                "api",
-                "fleet",
-                "aircraft",
-                "VT-IND-101"
-              ]
-            },
-            "description": "Fetches complete 360 profile, flight logs, and maintenance checks of an aircraft using tail number (e.g. VT-IND-101, IAF-CB-8001)."
-          }
-        },
-        {
-          "name": "Day 13: Get Aircraft Not Found (404 Test)",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{jwt_token}}",
-                  "type": "string"
+            {
+              "name": "Fleet Service - Protected Any (Requires Gateway Auth)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/debug/protected-any",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "debug",
+                    "protected-any"
+                  ]
                 }
-              ]
+              }
             },
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{gateway_url}}/api/fleet/aircraft/VT-NOT-FOUND",
-              "host": [
-                "{{gateway_url}}"
-              ],
-              "path": [
-                "api",
-                "fleet",
-                "aircraft",
-                "VT-NOT-FOUND"
-              ]
+            {
+              "name": "Fleet Service - Manager / Admin Only (RBAC)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/debug/manager-only",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "debug",
+                    "manager-only"
+                  ]
+                }
+              }
             }
-          }
+          ]
         }
       ]
     },
@@ -334,7 +981,74 @@
       ]
     },
     {
-      "name": "4. Direct Health Checks",
+      "name": "4. Security & Anti-Spoofing Verification (Direct Access Blocks)",
+      "item": [
+        {
+          "name": "Direct Call to Fleet Service Without Secret (Expect 401 Blocked)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-user-id",
+                "value": "fake-hacker-id"
+              },
+              {
+                "key": "x-user-role",
+                "value": "ADMIN"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:5001/api/fleet/debug/protected-any",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "5001",
+              "path": [
+                "api",
+                "fleet",
+                "debug",
+                "protected-any"
+              ]
+            },
+            "description": "Verifies Header Spoofing protection: Direct call bypassing Gateway without x-internal-secret must return 401 Unauthorized."
+          }
+        },
+        {
+          "name": "Direct Call to WO Service Without Secret (Expect 401 Blocked)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-user-id",
+                "value": "fake-hacker-id"
+              },
+              {
+                "key": "x-user-role",
+                "value": "ADMIN"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:5002/api/work-orders/debug/qa-only",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "5002",
+              "path": [
+                "api",
+                "work-orders",
+                "debug",
+                "qa-only"
+              ]
+            },
+            "description": "Verifies Header Spoofing protection: Direct call bypassing Gateway without x-internal-secret must return 401 Unauthorized."
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Direct Health Checks",
       "item": [
         {
           "name": "API Gateway Health",
