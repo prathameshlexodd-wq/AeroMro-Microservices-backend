@@ -645,6 +645,73 @@
                 },
                 "description": "Day 22 Dev 2: Retrieves the latest 10 flight records for a given aircraft by Tail Number or UUID."
               }
+            },
+            {
+              "name": "Day 23 (Dev 1): Fleet Dashboard Metrics (GET /api/fleet/dashboard/metrics)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/dashboard/metrics",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "dashboard",
+                    "metrics"
+                  ]
+                },
+                "description": "Day 23 Dev 1: High-level operational KPI metrics for fleet operations (total aircraft, active, grounded, in-maintenance, average health)."
+              }
+            },
+            {
+              "name": "Day 23 (Dev 2): Fleet Urgent Attention List (GET /api/fleet/dashboard/attention-list)",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{jwt_token}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gateway_url}}/api/fleet/dashboard/attention-list?limit=5",
+                  "host": [
+                    "{{gateway_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "fleet",
+                    "dashboard",
+                    "attention-list"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "5",
+                      "description": "Number of urgent aircraft to return (default: 5)"
+                    }
+                  ]
+                },
+                "description": "Day 23 Dev 2: Retrieves the top aircraft requiring urgent maintenance attention, ordered by lowest health score and pending checks."
+              }
             }
           ]
         },
