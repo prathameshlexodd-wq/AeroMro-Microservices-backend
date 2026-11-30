@@ -150,8 +150,36 @@ async function qaReject(req, res) {
   }
 }
 
+/**
+ * DAY 38: PATCH /api/work-orders/:id/qa-approve
+ * QA Approval & Complete Handler
+ */
+async function qaApprove(req, res) {
+  try {
+    const requestingUser = getVerifiedUser(req);
+    if (!requestingUser) {
+      return res.status(401).json({
+        status: 'UNAUTHORIZED',
+        error: 'Verified Gateway authentication context missing.'
+      });
+    }
+
+    const result = await qaService.qaApprove(req.params.id, req.body ?? {}, requestingUser);
+
+    return res.status(200).json({
+      status: 'SUCCESS',
+      message: `Work order '${result.workOrder.woNumber}' approved by QA and marked COMPLETED.`,
+      data: result.workOrder,
+      auditLog: result.auditLog
+    });
+  } catch (error) {
+    return handleQaError(res, error, 'qaApprove', 'Failed to approve work order');
+  }
+}
+
 module.exports = {
   sendToQa,
   getQaReviewQueue,
-  qaReject
+  qaReject,
+  qaApprove
 };

@@ -110,4 +110,12 @@ router.patch(
   qaController.qaReject
 );
 
+// DAY 38: QA Action — Approve & Complete
+// Restricted to QA_OFFICER, MANAGER, and ADMIN
+router.patch(
+  '/:id/qa-approve',
+  requireRole(['QA_OFFICER', 'MANAGER', 'ADMIN']),
+  qaController.qaApprove
+);
+
 module.exports = router;
