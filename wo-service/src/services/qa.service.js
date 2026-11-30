@@ -538,8 +538,175 @@ async function qaReject(identifier, payload = {}, requestingUser) {
     };
   });
 }
+
+
+/**
+ * DAY 38: QA Action — Approve & Complete (Defense-in-Depth Hardened)
+ * Dev 1: Transition QA_REVIEW -> COMPLETED and set completedAt timestamp
+ * Dev 2: Restrict approval to QA_OFFICER, MANAGER, or ADMIN
+ */
+async function qaApprove(identifier, payload = {}, requestingUser) {
+  // 1. Strict Requesting User, UserId & Role Validation
+  if (!requestingUser || typeof requestingUser !== 'object' || Array.isArray(requestingUser)) {
+    const error = new Error('UNAUTHORIZED: Authentication context is missing or invalid.');
+    error.statusCode = 401;
+    throw error;
+  }
+
+  const rawUserId = requestingUser.id ?? requestingUser.userId;
+  if (typeof rawUserId !== 'string' || !UUID_REGEX.test(rawUserId.trim())) {
+    const error = new Error('UNAUTHORIZED: Valid user UUID is required to approve a work order.');
+    error.statusCode = 401;
+    throw error;
+  }
+  const validatedUserId = rawUserId.trim();
+
+  if (typeof requestingUser.role !== 'string' || !requestingUser.role.trim()) {
+    const error = new Error('FORBIDDEN: Invalid user role.');
+    error.statusCode = 403;
+    throw error;
+  }
+  const userRole = requestingUser.role.trim().toUpperCase();
+
+  if (!['QA_OFFICER', 'MANAGER', 'ADMIN'].includes(userRole)) {
+    const error = new Error('FORBIDDEN: Only QA_OFFICER, MANAGER, or ADMIN can approve and complete a work order.');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  // 2. Identifier & Optional Payload Validation
+  if (!identifier || typeof identifier !== 'string' || !identifier.trim()) {
+    const error = new Error('VALIDATION_ERROR: Work order ID or number is required.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const trimmedId = identifier.trim();
+  const isIdentifierUuid = UUID_REGEX.test(trimmedId);
+
+  if (payload !== undefined && (payload === null || typeof payload !== 'object' || Array.isArray(payload))) {
+    const error = new Error('VALIDATION_ERROR: Request body must be a JSON object.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const rawNotes = payload?.approvalNotes ?? payload?.approval_notes;
+  let trimmedNotes = 'QA inspection passed. Work order approved and marked COMPLETED.';
+  if (rawNotes !== undefined && rawNotes !== null) {
+    if (typeof rawNotes !== 'string') {
+      const error = new Error('VALIDATION_ERROR: approvalNotes must be a string.');
+      error.statusCode = 400;
+      throw error;
+    }
+    if (rawNotes.trim().length > 1000) {
+      const error = new Error('VALIDATION_ERROR: approvalNotes cannot exceed 1000 characters.');
+      error.statusCode = 400;
+      throw error;
+    }
+    if (rawNotes.trim().length > 0) {
+      trimmedNotes = rawNotes.trim();
+    }
+  }
+
+  // 3. Atomic Transaction with Pessimistic Row Lock (FOR UPDATE)
+  return await prisma.$transaction(async (tx) => {
+    const lockedRows = isIdentifierUuid
+      ? await tx.$queryRaw`SELECT id FROM work_orders WHERE id = ${trimmedId} FOR UPDATE`
+      : await tx.$queryRaw`SELECT id FROM work_orders WHERE wo_number = ${trimmedId.toUpperCase()} FOR UPDATE`;
+
+    if (!lockedRows || lockedRows.length === 0) {
+      const error = new Error(`Work order '${trimmedId}' not found.`);
+      error.statusCode = 404;
+      throw error;
+    }
+
+    const workOrder = await tx.workOrder.findUnique({
+      where: { id: lockedRows[0].id },
+      include: {
+        tasks: { orderBy: { sequence: 'asc' } }
+      }
+    });
+
+    // 4. Lifecycle State Guard: Must be in QA_REVIEW
+    if (workOrder.status === 'COMPLETED') {
+      const error = new Error(`CONFLICT: Work order '${workOrder.woNumber}' is already COMPLETED.`);
+      error.statusCode = 409;
+      throw error;
+    }
+
+    if (workOrder.status !== 'QA_REVIEW') {
+      const error = new Error(
+        `CONFLICT: Cannot approve work order '${workOrder.woNumber}' with status '${workOrder.status}'. Work order must be in QA_REVIEW.`
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+
+    // 5. Defense-in-Depth: Verify 100% Task Completion before Release
+    const totalTasks = workOrder.tasks.length;
+    const pendingTasks = workOrder.tasks.filter((t) => !t.isCompleted);
+
+    if (totalTasks === 0 || pendingTasks.length > 0) {
+      const error = new Error(
+        `VALIDATION_ERROR: Cannot approve '${workOrder.woNumber}'. All checklist tasks must be completed (${pendingTasks.length} pending).`
+      );
+      error.statusCode = 400;
+      throw error;
+    }
+
+    // 6. Concurrency-Safe Conditional Update
+    const now = new Date();
+    const actorName = (typeof requestingUser.name === 'string' && requestingUser.name.trim())
+      ? requestingUser.name.trim()
+      : userRole;
+
+    const updateResult = await tx.workOrder.updateMany({
+      where: {
+        id: workOrder.id,
+        status: 'QA_REVIEW'
+      },
+      data: {
+        status: 'COMPLETED',
+        completedAt: now
+      }
+    });
+
+    if (updateResult.count !== 1) {
+      const error = new Error('CONFLICT: Work order status was concurrently modified by another request. Please refresh and try again.');
+      error.statusCode = 409;
+      throw error;
+    }
+
+    // 7. Store Audit Log Entry (QA_APPROVED)
+    const auditLog = await tx.workOrderAuditLog.create({
+      data: {
+        workOrderId: workOrder.id,
+        action: 'QA_APPROVED',
+        actorId: validatedUserId,
+        actorName,
+        actorRole: userRole,
+        notes: trimmedNotes,
+        affectedTaskIds: []
+      }
+    });
+
+    // 8. Return freshly updated Work Order with tasks & auditLogs
+    const updatedOrder = await tx.workOrder.findUnique({
+      where: { id: workOrder.id },
+      include: {
+        tasks: { orderBy: { sequence: 'asc' } },
+        auditLogs: { orderBy: { createdAt: 'desc' } }
+      }
+    });
+
+    return {
+      workOrder: updatedOrder,
+      auditLog
+    };
+  });
+}
 module.exports = {
   sendToQa,
   getQaReviewQueue,
-  qaReject
+  qaReject,
+  qaApprove
 };
