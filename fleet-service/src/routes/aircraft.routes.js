@@ -98,7 +98,6 @@ router.get('/', requireAuth, async (req, res) => {
     });
   }
 });
-
 // ============================================================================
 // 2. ONBOARD NEW AIRCRAFT
 // Route: POST /api/fleet/aircraft
@@ -109,6 +108,14 @@ router.post(
   requireRole(['ADMIN', 'MANAGER']),
   async (req, res) => {
     try {
+      // 1. Guard against null, primitive, or array bodies
+      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'Request body must be a valid JSON object.'
+        });
+      }
+
       const {
         tailNumber,
         model,
@@ -120,10 +127,12 @@ router.post(
         totalFlightHours,
         totalCycles,
         status,
+        healthScore,
         icao24,
         registration
       } = req.body;
 
+      // 2. Mandatory Fields Validation (Cannot be null, undefined, or empty string)
       const requiredFields = {
         tailNumber,
         model,
@@ -144,92 +153,151 @@ router.post(
         });
       }
 
+      // Normalization of Mandatory Fields
       const normalizedTailNumber = tailNumber.trim().toUpperCase();
-      const normalizedSerialNumber = serialNumber.trim();
+      const normalizedSerialNumber = serialNumber.trim().toUpperCase();
       const normalizedBaseAirport = baseAirport.trim().toUpperCase();
+      const trimmedModel = model.trim();
+      const trimmedManufacturer = manufacturer.trim();
 
-      if (!/^[A-Z0-9-]+$/.test(normalizedTailNumber)) {
+      // 3. Mandatory Format & Length Checks
+      if (
+        !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(normalizedTailNumber) ||
+        normalizedTailNumber.length < 3 ||
+        normalizedTailNumber.length > 15
+      ) {
         return res.status(400).json({
           status: 'VALIDATION_ERROR',
-          message: 'Tail number may contain only letters, numbers, and hyphens.'
+          message: 'Tail number must be between 3 and 15 alphanumeric characters or hyphens (without consecutive or leading/trailing hyphens).'
         });
       }
 
       if (!/^[A-Z]{3}$/.test(normalizedBaseAirport)) {
         return res.status(400).json({
           status: 'VALIDATION_ERROR',
-          message: 'Base airport must be a three-letter IATA code.'
+          message: 'Base airport must be a valid three-letter IATA code.'
         });
       }
 
-      if (
-        typeof model !== 'string' ||
-        typeof manufacturer !== 'string' ||
-        !model.trim() ||
-        !manufacturer.trim() ||
-        !normalizedSerialNumber
-      ) {
+      if (trimmedModel.length > 100 || trimmedManufacturer.length > 100 || normalizedSerialNumber.length > 100) {
         return res.status(400).json({
           status: 'VALIDATION_ERROR',
-          message: 'Model, manufacturer, and serial number must be non-empty strings.'
+          message: 'Model, manufacturer, and serial number must not exceed 100 characters.'
         });
       }
 
-      if (
-        totalFlightHours !== undefined &&
-        (typeof totalFlightHours !== 'number' || !Number.isFinite(totalFlightHours) || totalFlightHours < 0)
-      ) {
-        return res.status(400).json({
-          status: 'VALIDATION_ERROR',
-          message: 'totalFlightHours must be a non-negative number.'
-        });
+      // 4. Optional String Fields (null/undefined allowed; empty string/wrong type rejected)
+      let normalizedEngineType = null;
+      if (engineType != null) {
+        if (typeof engineType !== 'string' || !engineType.trim() || engineType.trim().length > 100) {
+          return res.status(400).json({
+            status: 'VALIDATION_ERROR',
+            message: 'engineType must be a non-empty string with maximum 100 characters.'
+          });
+        }
+        normalizedEngineType = engineType.trim();
       }
 
-      if (
-        totalCycles !== undefined &&
-        (!Number.isInteger(totalCycles) || totalCycles < 0)
-      ) {
-        return res.status(400).json({
-          status: 'VALIDATION_ERROR',
-          message: 'totalCycles must be a non-negative integer.'
-        });
+      let normalizedRegistration = null;
+      if (registration != null) {
+        if (typeof registration !== 'string' || !registration.trim() || registration.trim().length > 20) {
+          return res.status(400).json({
+            status: 'VALIDATION_ERROR',
+            message: 'registration must be a non-empty string with maximum 20 characters.'
+          });
+        }
+        normalizedRegistration = registration.trim().toUpperCase();
       }
 
-      if (status !== undefined && !ALLOWED_STATUSES.includes(status)) {
-        return res.status(400).json({
-          status: 'VALIDATION_ERROR',
-          message: `status must be one of: ${ALLOWED_STATUSES.join(', ')}.`
-        });
+      let normalizedIcao24 = null;
+      if (icao24 != null) {
+        if (typeof icao24 !== 'string' || !/^[0-9A-Fa-f]{6}$/.test(icao24.trim())) {
+          return res.status(400).json({
+            status: 'VALIDATION_ERROR',
+            message: 'icao24 must be a valid 6-character hexadecimal code.'
+          });
+        }
+        normalizedIcao24 = icao24.trim().toUpperCase();
       }
 
-      if (
-        yearManufactured !== undefined &&
-        (!Number.isInteger(yearManufactured) || yearManufactured < 1900 || yearManufactured > new Date().getFullYear() + 1)
-      ) {
-        return res.status(400).json({
-          status: 'VALIDATION_ERROR',
-          message: 'yearManufactured must be a valid year.'
-        });
+      // 5. Optional Numeric Fields (null/undefined allowed)
+      let normalizedFlightHours = undefined;
+      if (totalFlightHours != null) {
+        if (typeof totalFlightHours !== 'number' || !Number.isFinite(totalFlightHours) || totalFlightHours < 0 || totalFlightHours > 99999999.99) {
+          return res.status(400).json({
+            status: 'VALIDATION_ERROR',
+            message: 'totalFlightHours must be a non-negative number up to 99999999.99.'
+          });
+        }
+        normalizedFlightHours = totalFlightHours;
       }
 
-      const initialStatus = status ?? 'ACTIVE';
-      const initialHealthScore = calculateHealthScore(initialStatus, 0);
+      let normalizedCycles = undefined;
+      if (totalCycles != null) {
+        if (!Number.isInteger(totalCycles) || totalCycles < 0 || totalCycles > 2147483647) {
+          return res.status(400).json({
+            status: 'VALIDATION_ERROR',
+            message: 'totalCycles must be a non-negative integer up to 2147483647.'
+          });
+        }
+        normalizedCycles = totalCycles;
+      }
 
+      let normalizedYear = null;
+      if (yearManufactured != null) {
+        if (!Number.isInteger(yearManufactured) || yearManufactured < 1900 || yearManufactured > new Date().getFullYear() + 1) {
+          return res.status(400).json({
+            status: 'VALIDATION_ERROR',
+            message: 'yearManufactured must be a valid year.'
+          });
+        }
+        normalizedYear = yearManufactured;
+      }
+
+      //  healthScore Validation (0 to 100 integer)
+      let customHealthScore = undefined;
+      if (healthScore != null) {
+        if (!Number.isInteger(healthScore) || healthScore < 0 || healthScore > 100) {
+          return res.status(400).json({
+            status: 'VALIDATION_ERROR',
+            message: 'healthScore must be an integer between 0 and 100.'
+          });
+        }
+        customHealthScore = healthScore;
+      }
+
+      let initialStatus = 'ACTIVE';
+      if (status != null) {
+        if (!ALLOWED_STATUSES.includes(status)) {
+          return res.status(400).json({
+            status: 'VALIDATION_ERROR',
+            message: `status must be one of: ${ALLOWED_STATUSES.join(', ')}.`
+          });
+        }
+        initialStatus = status;
+      }
+
+      // Health Score Calculation
+      const initialHealthScore = customHealthScore !== undefined
+      ? customHealthScore
+      : calculateHealthScore(initialStatus, 0);
+
+      // 6. Database Insertion
       const aircraft = await prisma.aircraft.create({
         data: {
           tailNumber: normalizedTailNumber,
-          model: model.trim(),
-          manufacturer: manufacturer.trim(),
+          model: trimmedModel,
+          manufacturer: trimmedManufacturer,
           serialNumber: normalizedSerialNumber,
           baseAirport: normalizedBaseAirport,
-          ...(engineType !== undefined && { engineType }),
-          ...(yearManufactured !== undefined && { yearManufactured }),
-          ...(totalFlightHours !== undefined && { totalFlightHours }),
-          ...(totalCycles !== undefined && { totalCycles }),
           status: initialStatus,
           healthScore: initialHealthScore,
-          ...(icao24 !== undefined && { icao24 }),
-          ...(registration !== undefined && { registration })
+          engineType: normalizedEngineType,
+          yearManufactured: normalizedYear,
+          icao24: normalizedIcao24,
+          registration: normalizedRegistration,
+          ...(normalizedFlightHours !== undefined && { totalFlightHours: normalizedFlightHours }),
+          ...(normalizedCycles !== undefined && { totalCycles: normalizedCycles })
         }
       });
 
@@ -240,9 +308,11 @@ router.post(
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const target = error.meta?.target;
         return res.status(409).json({
           status: 'CONFLICT',
-          message: 'An aircraft with this tail number or serial number already exists.'
+          message: 'An aircraft with the provided unique field already exists.',
+          fields: Array.isArray(target) ? target : target ? [target] : []
         });
       }
 
@@ -254,7 +324,6 @@ router.post(
     }
   }
 );
-
 // ============================================================================
 // 3. GET SINGLE AIRCRAFT 360° PROFILE BY TAIL NUMBER
 // Route: GET /api/fleet/aircraft/:tailNumber

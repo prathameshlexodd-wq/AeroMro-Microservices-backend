@@ -242,7 +242,8 @@ router.post(
         where: { id: aircraftId.trim() },
         select: {
           id: true,
-          tailNumber: true
+          tailNumber: true,
+          status: true,
         }
       });
 
@@ -250,6 +251,13 @@ router.post(
         return res.status(404).json({
           status: 'NOT_FOUND',
           message: 'Aircraft not found.'
+        });
+      }
+       //  DAY 25 SAFETY GUARD: Grounded or Retired planes cannot fly!
+      if (aircraft.status === 'GROUNDED' || aircraft.status === 'RETIRED') {
+        return res.status(400).json({
+          status: 'OPERATIONAL_ERROR',
+          message: `Cannot log flight: Aircraft ${aircraft.tailNumber} is currently ${aircraft.status}. Only ACTIVE or IN_MAINTENANCE test flights are permitted.`
         });
       }
 

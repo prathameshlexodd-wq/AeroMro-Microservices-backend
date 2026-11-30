@@ -5,6 +5,8 @@ require('dotenv').config();
 
 const prisma = require('./prisma');
 const { authContext, requireRole } = require('./middleware/authContext');
+const workOrderRoutes = require('./routes/workOrder.routes');
+const { initWorkOrderSequence } = require('./services/workOrder.service');
 
 const app = express();
 const PORT = process.env.PORT || 5002;
@@ -15,6 +17,9 @@ app.use(express.json());
 app.use(morgan('dev'));
 app.use(authContext); // Global auth context reader
 
+// Day 26: Mount Work Order API
+app.use('/api/work-orders', workOrderRoutes);
+
 // Health check route with DB ping
 app.get('/health', async (req, res) => {
   try {
@@ -23,13 +28,13 @@ app.get('/health', async (req, res) => {
       service: 'Work Order & QA Service',
       status: 'ONLINE',
       port: PORT,
-      database: 'workorder_db (CONNECTED ✅)',
+      database: 'workorder_db (CONNECTED )',
       timestamp: new Date().toISOString()
     });
   } catch (error) {
     res.status(500).json({
       service: 'Work Order & QA Service',
-      status: 'DATABASE_ERROR ❌',
+      status: 'DATABASE_ERROR ',
       error: error.message
     });
   }
@@ -55,7 +60,12 @@ app.get('/', (req, res) => {
   res.send('🔧 Work Order Service API is running...');
 });
 
-// Start server
-app.listen(PORT, () => {
-  console.log(`🔧 [Work Order Service] running live on http://localhost:${PORT}`);
+// when we start Start server to initialize the sequence and sync
+app.listen(PORT, async () => {
+  console.log(` [Work Order Service] running live on http://localhost:${PORT}`);
+  try {
+    await initWorkOrderSequence();
+  } catch (err) {
+    console.error(' Could not initialize database sequence on boot:', err.message);
+  }
 });

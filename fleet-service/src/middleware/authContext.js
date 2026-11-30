@@ -5,7 +5,14 @@
  */
 const authContext = (req, res, next) => {
   const internalSecret = req.headers['x-internal-secret'];
-  const expectedSecret = process.env.INTERNAL_SERVICE_SECRET || 'aeromro_internal_mesh_secret_key_2026';
+  const expectedSecret = process.env.INTERNAL_SERVICE_SECRET;
+
+    // to avoid depedancy on hard coded secret key 
+  if (!expectedSecret) {
+    console.error('[Fleet Service Security Error]: INTERNAL_SERVICE_SECRET is missing from environment!');
+    req.user = null;
+    return next();
+  }
 
   // Verify that the request genuinely originated from the API Gateway
   const isTrustedGateway = Boolean(internalSecret && internalSecret === expectedSecret);

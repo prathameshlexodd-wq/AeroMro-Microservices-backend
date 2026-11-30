@@ -7,8 +7,11 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// ============================================================================
+// ENUMS (According to Phase 3 Roadmap Specs)
+// ============================================================================
+
 enum WoStatus {
-  CREATED
   ASSIGNED
   IN_PROGRESS
   QA_REVIEW
@@ -29,65 +32,90 @@ enum WoCategory {
   INSPECTION
 }
 
-enum UserRole {
-  ADMIN
-  MANAGER
-  TECHNICIAN
-  QA_OFFICER
-}
-
-// User reference cached from Gateway via token/headers
-model User {
-  id        String   @id @default(uuid())
-  email     String   @unique
-  fullName  String   @map("full_name")
-  role      UserRole @default(TECHNICIAN)
-  createdAt DateTime @default(now()) @map("created_at")
-
-  assignedWorkOrders WorkOrder[] @relation("AssignedTechnician")
-  assignedTasks      WorkOrderTask[] @relation("TaskAssignee")
-
-  @@map("users")
-}
-
+// ============================================================================
+// DAY 25 (Dev 1): WORK ORDER DATA MODEL
+// Decoupled Microservice Design (Loose Coupling via IDs & Names)
+// ============================================================================
 model WorkOrder {
-  id           String      @id @default(uuid())
-  woNumber     String      @unique @map("wo_number")
-  aircraftTail String      @map("aircraft_tail") // Independent from fleet_db (Microservice boundary)
-  category     WoCategory  @default(INSPECTION)
-  title        String
-  description  String?
-  priority     WoPriority  @default(MEDIUM)
-  status       WoStatus    @default(CREATED)
-  
-  assignedToId String?     @map("assigned_to_id")
-  assignedTo   User?       @relation("AssignedTechnician", fields: [assignedToId], references: [id], onDelete: SetNull)
-  
-  tasks        WorkOrderTask[]
-  
-  createdAt    DateTime    @default(now()) @map("created_at")
-  startedAt    DateTime?   @map("started_at")
-  completedAt  DateTime?   @map("completed_at")
+  id              String      @id @default(uuid())
+  woNumber        String      @unique @map("wo_number")
+  aircraftId      String?     @map("aircraft_id")     // Logical ID from fleet_db
+  aircraftTail    String      @map("aircraft_tail")   // Denormalized Tail Number e.g. "VT-IND-101"
+  category        WoCategory  @default(INSPECTION)
+  title           String
+  description     String?
+  priority        WoPriority  @default(MEDIUM)
+  status          WoStatus    @default(ASSIGNED)
+
+  // Assigned Technician (Identity via Gateway x-user-id)
+  assignedToId    String?     @map("assigned_to_id")
+  assignedToName  String?     @map("assigned_to_name")
+
+  // Creator (Manager / Admin / System)
+  createdById     String?     @map("created_by_id")
+  createdByName   String?     @map("created_by_name")
+
+   //QA Rejection Tracking 
+   rejectionNotes String?     @map("rejection_notes")
+   rejectedAt     DateTime?   @map("rejected_at")
+   rejectedById   String?     @map("rejected_by_id")
+   rejectedByName String?     @map("rejected_by_name") 
+
+
+  // Nested Checklist Tasks
+  tasks           WorkOrderTask[]
+  auditLogs       WorkOrderAuditLog[]
+
+// LifeCycle TimeStamps
+  createdAt        DateTime    @default(now()) @map("created_at")
+  startedAt        DateTime?   @map("started_at")
+  submittedForQaAt DateTime?   @map("submitted_for_qa_at")
+  completedAt      DateTime?   @map("completed_at")
 
   @@index([status])
   @@index([aircraftTail])
+  @@index([aircraftId])
+  @@index([assignedToId])
   @@map("work_orders")
 }
 
+// ============================================================================
+// DAY 25 (Dev 2): WORK ORDER TASK CHECKLIST DATA MODEL
+// ============================================================================
 model WorkOrderTask {
   id              String    @id @default(uuid())
   workOrderId     String    @map("work_order_id")
-  sequence        Int
+  sequence        Int       // Order of steps: 1, 2, 3, 4, 5
   taskDescription String    @map("task_description")
   isCompleted     Boolean   @default(false) @map("is_completed")
-  
+
   assignedToId    String?   @map("assigned_to_id")
-  assignedTo      User?     @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
-  
+  assignedToName  String?   @map("assigned_to_name")
+
   notes           String?
   completedAt     DateTime? @map("completed_at")
 
   workOrder       WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
 
+  @@index([workOrderId, sequence])
   @@map("work_order_tasks")
+}
+
+
+// ============================================================================
+// DAY 37 (Dev 2): WORK ORDER AUDIT LOG MODEL (QA Rejections & History)
+// ============================================================================
+model WorkOrderAuditLog {
+  id              String    @id @default(uuid())
+  workOrderId     String    @map("work_order_id")
+  action          String    // e.g., "QA_REJECTED", "QA_APPROVED"
+  actorId         String?   @map("actor_id")
+  actorName       String?   @map("actor_name")
+  actorRole       String?   @map("actor_role")
+  notes           String?
+  affectedTaskIds String[]  @default([]) @map("affected_task_ids")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  workOrder       WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  @@index([workOrderId, createdAt(sort: Desc)])
+  @@map("work_order_audit_logs")
 }
