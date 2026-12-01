@@ -230,7 +230,34 @@ async function startWorkOrder(req, res) {
     });
   }
 }
+/**
+ * GET /api/work-orders/ (Day 39: Filter, Search, Date-Range, Priority Sort + Status Summaries)
+ */
+async function getAllWorkOrders(req, res) {
+  try {
+    const result = await workOrderService.getAllWorkOrders(req.query);
+    return res.status(200).json({
+      status: 'SUCCESS',
+      message: 'Work orders retrieved successfully',
+      ...result
+    });
+  } catch (error) {
+    const message = typeof error?.message === 'string' ? error.message : 'Failed to fetch work orders';
+    if (error?.statusCode === 400 || message.startsWith('VALIDATION_ERROR:')) {
+      return res.status(400).json({
+        status: 'BAD_REQUEST',
+        error: message.replace(/^VALIDATION_ERROR:\s*/, '')
+      });
+    }
 
+    console.error('❌ [WorkOrderController.getAllWorkOrders] Error:', message);
+    return res.status(500).json({
+      status: 'INTERNAL_SERVER_ERROR',
+      error: 'Failed to fetch work orders',
+      details: message
+    });
+  }
+}
 module.exports = {
   getTemplatePreview,
   createWorkOrder,
