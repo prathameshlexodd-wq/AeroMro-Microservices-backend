@@ -1,4 +1,5 @@
 const prisma = require('../prisma');
+const { Prisma } = require('@prisma/client');
 const { getTemplateForCheckType } = require('../config/taskTemplates');
 
 // Sub-services import
@@ -371,7 +372,346 @@ async function startWorkOrder(identifier, requestingUser) {
   });
 }
 
-// Sub-services ke functions ko re-export karte hain taaki controller me koi change na karna pade!
+const WO_VALID_STATUSES = ['ASSIGNED', 'IN_PROGRESS', 'QA_REVIEW', 'COMPLETED', 'CANCELLED'];
+const WO_VALID_PRIORITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
+const WO_VALID_CATEGORIES = ['PREVENTIVE', 'CORRECTIVE', 'INSPECTION'];
+const WO_VALID_SORT_FIELDS = ['priority', 'createdAt', 'woNumber'];
+const WO_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Helper: Flexible Date Parser (Accepts YYYY-MM-DD or ISO Timestamps)
+ */
+function parseWorkOrderDateFilter(dateStr, isEndOfDay = false) {
+  if (typeof dateStr !== 'string' || !dateStr.trim()) {
+    return { isValid: false, error: 'Date must be a non-empty string.' };
+  }
+  const trimmed = dateStr.trim();
+  const dateObj = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? new Date(`${trimmed}${isEndOfDay ? 'T23:59:59.999Z' : 'T00:00:00.000Z'}`)
+    : new Date(trimmed);
+
+  if (Number.isNaN(dateObj.getTime())) {
+    return {
+      isValid: false,
+      error: `Invalid date format '${dateStr}'. Expected 'YYYY-MM-DD' or ISO timestamp.`
+    };
+  }
+  return { isValid: true, date: dateObj };
+}
+
+/**
+ * 4. DAY 39: Work Order Search, Filter, Priority-Sorted API + Status Summaries
+ * Dev 1: Filters for status, aircraftTail, priority, category, assignedToId, search, startDate, endDate
+ * Dev 2: Default sorting by Priority (CRITICAL first) and creation date
+ * Snapshot: RepeatableRead transaction for consistent globalStatusSummary & filteredStatusSummary
+ */
+async function getAllWorkOrders(query = {}) {
+  const {
+    page = '1',
+    limit = '10',
+    status,
+    priority,
+    category,
+    aircraftTail,
+    assignedToId,
+    search,
+    startDate,
+    endDate,
+    sortBy = 'priority',
+    sortOrder = 'desc'
+  } = query;
+
+  // Guard against duplicate array query params (e.g. ?status=A&status=B)
+  for (const val of [page, limit, status, priority, category, aircraftTail, assignedToId, search, startDate, endDate, sortBy, sortOrder]) {
+    if (Array.isArray(val)) {
+      const error = new Error('VALIDATION_ERROR: Duplicate array query parameters are not allowed.');
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+
+  // 1. Strict Pagination Validation
+  const pageNum = Number(page);
+  const pageSize = Number(limit);
+
+  if (!Number.isInteger(pageNum) || pageNum < 1) {
+    const error = new Error("VALIDATION_ERROR: 'page' must be a positive integer greater than or equal to 1.");
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+    const error = new Error("VALIDATION_ERROR: 'limit' must be an integer between 1 and 100.");
+    error.statusCode = 400;
+    throw error;
+  }
+  const offset = (pageNum - 1) * pageSize;
+
+  // 2. Build Parameterized Filter Conditions
+  const conditions = [Prisma.sql`1 = 1`];
+
+  if (status !== undefined && String(status).trim() !== '') {
+    const normalizedStatus = String(status).trim().toUpperCase();
+    if (!WO_VALID_STATUSES.includes(normalizedStatus)) {
+      const error = new Error(`VALIDATION_ERROR: Invalid status '${status}'. Allowed: [${WO_VALID_STATUSES.join(', ')}]`);
+      error.statusCode = 400;
+      throw error;
+    }
+    conditions.push(Prisma.sql`status = ${normalizedStatus}::"WoStatus"`);
+  }
+
+  if (priority !== undefined && String(priority).trim() !== '') {
+    const normalizedPriority = String(priority).trim().toUpperCase();
+    if (!WO_VALID_PRIORITIES.includes(normalizedPriority)) {
+      const error = new Error(`VALIDATION_ERROR: Invalid priority '${priority}'. Allowed: [${WO_VALID_PRIORITIES.join(', ')}]`);
+      error.statusCode = 400;
+      throw error;
+    }
+    conditions.push(Prisma.sql`priority = ${normalizedPriority}::"WoPriority"`);
+  }
+
+  if (category !== undefined && String(category).trim() !== '') {
+    const normalizedCategory = String(category).trim().toUpperCase();
+    if (!WO_VALID_CATEGORIES.includes(normalizedCategory)) {
+      const error = new Error(`VALIDATION_ERROR: Invalid category '${category}'. Allowed: [${WO_VALID_CATEGORIES.join(', ')}]`);
+      error.statusCode = 400;
+      throw error;
+    }
+    conditions.push(Prisma.sql`category = ${normalizedCategory}::"WoCategory"`);
+  }
+
+  if (aircraftTail !== undefined && String(aircraftTail).trim() !== '') {
+    const escapedTail = String(aircraftTail).trim().replace(/[%_\\]/g, '\\$&');
+    conditions.push(Prisma.sql`aircraft_tail ILIKE ${'%' + escapedTail + '%'}`);
+  }
+
+  if (assignedToId !== undefined && String(assignedToId).trim() !== '') {
+    const trimmedTechId = String(assignedToId).trim();
+    if (!WO_UUID_REGEX.test(trimmedTechId)) {
+      const error = new Error("VALIDATION_ERROR: 'assignedToId' must be a valid UUID.");
+      error.statusCode = 400;
+      throw error;
+    }
+    conditions.push(Prisma.sql`assigned_to_id = ${trimmedTechId}`);
+  }
+
+  if (search !== undefined && String(search).trim() !== '') {
+    const escapedSearch = String(search).trim().replace(/[%_\\]/g, '\\$&');
+    const pattern = `%${escapedSearch}%`;
+    conditions.push(
+      Prisma.sql`(wo_number ILIKE ${pattern} OR title ILIKE ${pattern} OR aircraft_tail ILIKE ${pattern})`
+    );
+  }
+
+  // Date-Range Filters (createdAt)
+  let parsedStartDate = null;
+  let parsedEndDate = null;
+
+  if (startDate !== undefined && String(startDate).trim() !== '') {
+    const parsed = parseWorkOrderDateFilter(String(startDate), false);
+    if (!parsed.isValid) {
+      const error = new Error(`VALIDATION_ERROR: startDate: ${parsed.error}`);
+      error.statusCode = 400;
+      throw error;
+    }
+    parsedStartDate = parsed.date;
+  }
+
+  if (endDate !== undefined && String(endDate).trim() !== '') {
+    const parsed = parseWorkOrderDateFilter(String(endDate), true);
+    if (!parsed.isValid) {
+      const error = new Error(`VALIDATION_ERROR: endDate: ${parsed.error}`);
+      error.statusCode = 400;
+      throw error;
+    }
+    parsedEndDate = parsed.date;
+  }
+
+  if (parsedStartDate && parsedEndDate && parsedStartDate > parsedEndDate) {
+    const error = new Error('VALIDATION_ERROR: startDate cannot be later than endDate.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (parsedStartDate) {
+    conditions.push(Prisma.sql`created_at >= ${parsedStartDate}`);
+  }
+  if (parsedEndDate) {
+    conditions.push(Prisma.sql`created_at <= ${parsedEndDate}`);
+  }
+
+  const whereSql = Prisma.join(conditions, ' AND ');
+
+  // 3. Whitelisted Sorting Validation (Default: CRITICAL first, then newest createdAt)
+  const normalizedSortBy = String(sortBy || 'priority').trim();
+  if (!WO_VALID_SORT_FIELDS.includes(normalizedSortBy)) {
+    const error = new Error(`VALIDATION_ERROR: Invalid sortBy '${sortBy}'. Allowed: [${WO_VALID_SORT_FIELDS.join(', ')}]`);
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const normalizedSortOrder = String(sortOrder || 'desc').trim().toLowerCase();
+  if (!['asc', 'desc'].includes(normalizedSortOrder)) {
+    const error = new Error('VALIDATION_ERROR: Invalid sortOrder. Allowed: [asc, desc]');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  let orderBySql;
+  switch (normalizedSortBy) {
+    case 'createdAt':
+      orderBySql = normalizedSortOrder === 'asc'
+        ? Prisma.sql`created_at ASC`
+        : Prisma.sql`created_at DESC`;
+      break;
+    case 'woNumber':
+      orderBySql = normalizedSortOrder === 'asc'
+        ? Prisma.sql`wo_number ASC`
+        : Prisma.sql`wo_number DESC`;
+      break;
+    case 'priority':
+    default:
+      // Dev 2: Sort by Business Priority (CRITICAL -> HIGH -> MEDIUM -> LOW), then Creation Date
+      orderBySql = Prisma.sql`
+        CASE priority::text
+          WHEN 'CRITICAL' THEN 1
+          WHEN 'HIGH' THEN 2
+          WHEN 'MEDIUM' THEN 3
+          WHEN 'LOW' THEN 4
+          ELSE 5
+        END ASC,
+        created_at DESC
+      `;
+      break;
+  }
+
+  // Helper to build status summary object
+  const buildStatusSummary = (breakdownRows) => {
+    const counts = { ASSIGNED: 0, IN_PROGRESS: 0, QA_REVIEW: 0, COMPLETED: 0, CANCELLED: 0 };
+    let totalOrders = 0;
+    for (const row of breakdownRows) {
+      const countVal = Number(row.count || 0);
+      if (counts[row.status] !== undefined) {
+        counts[row.status] = countVal;
+        totalOrders += countVal;
+      }
+    }
+    return {
+      total: totalOrders,
+      withTechnician: counts.ASSIGNED + counts.IN_PROGRESS,
+      assigned: counts.ASSIGNED,
+      inProgress: counts.IN_PROGRESS,
+      withQa: counts.QA_REVIEW,
+      completed: counts.COMPLETED,
+      cancelled: counts.CANCELLED
+    };
+  };
+
+  // 4. True Consistent Snapshot Read using RepeatableRead Isolation Level
+  const { totalCount, globalStatusSummary, filteredStatusSummary, rows, tasks } =
+    await prisma.$transaction(
+      async (tx) => {
+        const [totalCountRows, globalRows, filteredRows, orderRows] = await Promise.all([
+          tx.$queryRaw(Prisma.sql`
+            SELECT COUNT(*)::int AS total
+            FROM work_orders
+            WHERE ${whereSql};
+          `),
+          tx.$queryRaw(Prisma.sql`
+            SELECT status::text AS status, COUNT(*)::int AS count
+            FROM work_orders
+            GROUP BY status;
+          `),
+          tx.$queryRaw(Prisma.sql`
+            SELECT status::text AS status, COUNT(*)::int AS count
+            FROM work_orders
+            WHERE ${whereSql}
+            GROUP BY status;
+          `),
+          tx.$queryRaw(Prisma.sql`
+            SELECT
+              id, wo_number, aircraft_id, aircraft_tail, category::text, title, description,
+              priority::text, status::text, assigned_to_id, assigned_to_name,
+              created_by_id, created_by_name, rejection_notes, rejected_at,
+              rejected_by_id, rejected_by_name, created_at, started_at,
+              submitted_for_qa_at, completed_at
+            FROM work_orders
+            WHERE ${whereSql}
+            ORDER BY ${orderBySql}
+            LIMIT ${pageSize} OFFSET ${offset};
+          `)
+        ]);
+
+        const orderIds = orderRows.map((r) => r.id);
+        const taskRows = orderIds.length > 0
+          ? await tx.workOrderTask.findMany({
+              where: { workOrderId: { in: orderIds } },
+              orderBy: { sequence: 'asc' }
+            })
+          : [];
+
+        return {
+          totalCount: Number(totalCountRows[0]?.total || 0),
+          globalStatusSummary: buildStatusSummary(globalRows),
+          filteredStatusSummary: buildStatusSummary(filteredRows),
+          rows: orderRows,
+          tasks: taskRows
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }
+    );
+
+  // 5. Group tasks & format orders
+  const tasksByOrder = {};
+  for (const t of tasks) {
+    if (!tasksByOrder[t.workOrderId]) tasksByOrder[t.workOrderId] = [];
+    tasksByOrder[t.workOrderId].push(t);
+  }
+
+  const formattedOrders = rows.map((wo) => {
+    const orderTasks = tasksByOrder[wo.id] || [];
+    const totalTasks = orderTasks.length;
+    const completedTasks = orderTasks.filter((t) => t.isCompleted).length;
+    const progressPercentage = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+
+    return {
+      id: wo.id,
+      woNumber: wo.wo_number,
+      aircraftId: wo.aircraft_id,
+      aircraftTail: wo.aircraft_tail,
+      category: wo.category,
+      title: wo.title,
+      description: wo.description,
+      priority: wo.priority,
+      status: wo.status,
+      assignedToId: wo.assigned_to_id,
+      assignedToName: wo.assigned_to_name,
+      createdById: wo.created_by_id,
+      createdByName: wo.created_by_name,
+      rejectionNotes: wo.rejection_notes,
+      rejectedAt: wo.rejected_at,
+      rejectedById: wo.rejected_by_id,
+      rejectedByName: wo.rejected_by_name,
+      createdAt: wo.created_at,
+      startedAt: wo.started_at,
+      submittedForQaAt: wo.submitted_for_qa_at,
+      completedAt: wo.completed_at,
+      progress: { totalTasks, completedTasks, progressPercentage },
+      tasks: orderTasks
+    };
+  });
+
+  return {
+    globalStatusSummary,
+    filteredStatusSummary,
+    data: formattedOrders,
+    pagination: {
+      total: totalCount,
+      page: pageNum,
+      limit: pageSize,
+      totalPages: Math.ceil(totalCount / pageSize)
+    }
+  };
+}
 module.exports = {
   // Sequence
   initWorkOrderSequence,
@@ -390,5 +730,6 @@ module.exports = {
   getMyWorkOrders,
   startWorkOrder,
   // Tasks
-  toggleTask
+  toggleTask,
+
 };
