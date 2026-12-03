@@ -147,7 +147,150 @@ async function syncAllFleetDueStatuses(db = prisma) {
   };
 }
 
+
+
+const { autoGenerateWorkOrder } = require('../clients/wo.client');
+
+// Agar server crash/restart ho jaye toh 2 minute baad stale 'TRIGGERING' lock auto-expire ho jayega
+const WO_SYNC_STALE_LOCK_MS = 2 * 60 * 1000;
+
+/**
+ * Helper: Local DB update with 1 quick retry for transient DB glitches
+ */
+async function markCheckAsLinked(db, checkId, workOrderId, workOrderNumber) {
+  const payload = {
+    where: { id: checkId },
+    data: {
+      workOrderId,
+      workOrderNumber: workOrderNumber || null,
+      woSyncStatus: 'LINKED',
+      woSyncStartedAt: null
+    }
+  };
+
+  try {
+    return await db.maintenanceCheck.update(payload);
+  } catch (err) {
+    console.warn(`⚠️ [Day 42] Retrying fleet_db update for check ${checkId}:`, err.message);
+    return await db.maintenanceCheck.update(payload);
+  }
+}
+
+/**
+ * DAY 42 (Option A + Zombie Lock Fix):
+ * Atomically claims DUE/OVERDUE checks, calls wo-service, and saves workOrderId.
+ */
+async function triggerAutoWorkOrdersForDueChecks(aircraftId, db = prisma) {
+  const staleCutoff = new Date(Date.now() - WO_SYNC_STALE_LOCK_MS);
+
+  const candidateChecks = await db.maintenanceCheck.findMany({
+    where: {
+      aircraftId,
+      status: { in: ['DUE', 'OVERDUE'] },
+      workOrderId: null,
+      OR: [
+        { woSyncStatus: 'IDLE' },
+        {
+          woSyncStatus: 'TRIGGERING',
+          woSyncStartedAt: { lt: staleCutoff }
+        }
+      ]
+    },
+    include: {
+      aircraft: {
+        select: { id: true, tailNumber: true }
+      }
+    }
+  });
+
+  const triggeredWorkOrders = [];
+
+  for (const check of candidateChecks) {
+    // 1. Atomic Claim: Concurrent requests me se sirf 1 ko count === 1 milega
+    const claim = await db.maintenanceCheck.updateMany({
+      where: {
+        id: check.id,
+        workOrderId: null,
+        OR: [
+          { woSyncStatus: 'IDLE' },
+          {
+            woSyncStatus: 'TRIGGERING',
+            woSyncStartedAt: { lt: staleCutoff }
+          }
+        ]
+      },
+      data: {
+        woSyncStatus: 'TRIGGERING',
+        woSyncStartedAt: new Date()
+      }
+    });
+
+    if (claim.count !== 1) {
+      continue; // Kisi aur request ne already claim kar liya hai
+    }
+
+    // 2. HTTP Call to wo-service
+    try {
+      const priority = check.status === 'OVERDUE' ? 'CRITICAL' : 'HIGH';
+      const woResponse = await autoGenerateWorkOrder({
+        aircraftId: check.aircraft.id,
+        aircraftTail: check.aircraft.tailNumber,
+        checkType: check.checkType,
+        priority,
+        description: `Auto-triggered by Fleet Service because ${check.checkType} reached ${check.status} threshold.`
+      });
+
+      const workOrder = woResponse?.data;
+      if (!workOrder?.id) {
+        throw new Error('wo-service returned success without a valid workOrder.id');
+      }
+
+      // 3. Mark LINKED & Save workOrderId in fleet_db
+      await markCheckAsLinked(db, check.id, workOrder.id, workOrder.woNumber);
+
+      triggeredWorkOrders.push({
+        checkId: check.id,
+        checkType: check.checkType,
+        checkStatus: check.status,
+        workOrderId: workOrder.id,
+        workOrderNumber: workOrder.woNumber,
+        isExisting: Boolean(woResponse.isExisting)
+      });
+    } catch (err) {
+      // 4. Error aane par lock release karein (IDLE wapas set karein) taaki retry ho sake
+      try {
+        await db.maintenanceCheck.updateMany({
+          where: {
+            id: check.id,
+            workOrderId: null,
+            woSyncStatus: 'TRIGGERING'
+          },
+          data: {
+            woSyncStatus: 'IDLE',
+            woSyncStartedAt: null
+          }
+        });
+      } catch (unlockErr) {
+        console.error(` Failed to release lock for check ${check.id}:`, unlockErr.message);
+      }
+
+      console.error(
+        ` Failed to auto-trigger WO for check ${check.id} (${check.checkType}):`,
+        err.message
+      );
+      triggeredWorkOrders.push({
+        checkId: check.id,
+        checkType: check.checkType,
+        error: err.message
+      });
+    }
+  }
+
+  return triggeredWorkOrders;
+}
+
 module.exports = {
   updateAircraftMaintenanceDueStatus,
-  syncAllFleetDueStatuses
+  syncAllFleetDueStatuses,
+  triggerAutoWorkOrdersForDueChecks
 };

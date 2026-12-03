@@ -161,9 +161,38 @@ async function pingWoHealth() {
   return response.data;
 }
 
+/**
+ * DAY 42: Trigger Work Order Auto-Generation in wo-service
+ */
+async function autoGenerateWorkOrder({
+  aircraftId,
+  aircraftTail,
+  checkType,
+  priority,
+  title,
+  description
+}) {
+  const response = await woClient.post(
+    '/api/work-orders/auto-generate',
+    {
+      aircraftId,
+      aircraftTail,
+      checkType,
+      priority,
+      title,
+      description
+    },
+    {
+      headers: buildSystemHeaders()
+    }
+  );
+  return response.data;
+}
+
 module.exports = {
   woClient,
   buildSystemHeaders,
   buildUserHeaders,
-  pingWoHealth
+  pingWoHealth,
+  autoGenerateWorkOrder
 };

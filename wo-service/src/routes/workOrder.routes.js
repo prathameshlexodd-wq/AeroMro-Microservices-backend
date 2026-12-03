@@ -27,7 +27,7 @@ router.post(
 // 3. Semi-Automated / Template-Driven Generation
 router.post(
   '/auto-generate',
-  requireRole(['ADMIN', 'MANAGER']),
+  requireRole(['ADMIN', 'MANAGER', 'SYSTEM']),
   workOrderController.autoGenerateWorkOrder
 );
 

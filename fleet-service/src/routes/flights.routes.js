@@ -10,8 +10,11 @@ const {
 } = require('../services/aircraftHealth.service');
 
 const {
-  updateAircraftMaintenanceDueStatus
+  updateAircraftMaintenanceDueStatus,
+  triggerAutoWorkOrdersForDueChecks
 } = require('../services/maintenanceDueEngine.service');
+
+
 
 const router = express.Router();
 
@@ -321,14 +324,24 @@ router.post(
             evaluated: true,
             checksUpdatedCount: maintenanceDueResult.updatedChecksCount,
             triggeredChecks: maintenanceDueResult.transitions
+          
           }
+          
         };
       });
+        // DAY 42: Auto-trigger Work Order in wo-service after transaction commits
+   let autoWorkOrders = [];
+   if (result?.aircraft?.id) {
+     autoWorkOrders = await triggerAutoWorkOrdersForDueChecks(result.aircraft.id);
+   }
 
       return res.status(201).json({
         status: 'SUCCESS',
         message: 'Flight logged and maintenance thresholds evaluated successfully.',
-        data: result
+        data: {
+          ...result,
+          autoWorkOrders
+        }
       });
     } catch (error) {
       console.error('Flight creation failed:', error);
@@ -654,5 +667,7 @@ router.get('/:aircraftId/recent', requireAuth, async (req, res) => {
     });
   }
 });
+
+
 
 module.exports = router;
