@@ -1,7 +1,8 @@
 const prisma = require('../prisma');
 const { Prisma } = require('@prisma/client');
 const { getTemplateForCheckType } = require('../config/taskTemplates');
-
+const { lockAircraftForMaintenance } = require('../clients/fleet.client');
+const WO_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // Sub-services import
 const { initWorkOrderSequence, generateWorkOrderNumber } = require('./sequence.service');
 const { normalizeTasks, toggleTask } = require('./task.service');
@@ -311,72 +312,145 @@ async function getMyWorkOrders(technicianId) {
 /**
  * 7. DAY 33: Start Work Lifecycle Transition
  */
+/**
+ * 7. DAY 33 + DAY 43: Start Work Lifecycle Transition & Strict Aircraft Maintenance Lock
+ */
 async function startWorkOrder(identifier, requestingUser) {
-  if (!identifier || typeof identifier !== 'string') {
+  if (!requestingUser || typeof requestingUser !== 'object') {
+    const error = new Error('UNAUTHORIZED: Authentication context is missing.');
+    error.statusCode = 401;
+    throw error;
+  }
+
+  if (!identifier || typeof identifier !== 'string' || !identifier.trim()) {
     throw new Error('VALIDATION_ERROR: Work order ID or number is required.');
   }
 
   const trimmed = identifier.trim();
-  const workOrder = await prisma.workOrder.findFirst({
-    where: {
-      OR: [
-        { id: trimmed },
-        { woNumber: trimmed.toUpperCase() }
-      ]
-    },
-    include: {
-      tasks: { orderBy: { sequence: 'asc' } }
+  const isUuid = WO_UUID_REGEX.test(trimmed);
+  const userRole = typeof requestingUser.role === 'string' ? requestingUser.role.trim().toUpperCase() : '';
+  const userId = requestingUser.id ?? requestingUser.userId;
+
+  const updatedWorkOrder = await prisma.$transaction(async (tx) => {
+    const lockedRows = isUuid
+      ? await tx.$queryRaw`SELECT id, aircraft_tail FROM work_orders WHERE id = ${trimmed} FOR UPDATE`
+      : await tx.$queryRaw`SELECT id, aircraft_tail FROM work_orders WHERE wo_number = ${trimmed.toUpperCase()} FOR UPDATE`;
+
+    if (!lockedRows || lockedRows.length === 0) {
+      const error = new Error(`Work order '${trimmed}' not found.`);
+      error.statusCode = 404;
+      throw error;
     }
+
+    const lockedTail = lockedRows[0].aircraft_tail;
+    if (lockedTail) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockedTail}))`;
+    }
+
+    const workOrder = await tx.workOrder.findUnique({
+      where: { id: lockedRows[0].id },
+      include: { tasks: { orderBy: { sequence: 'asc' } } }
+    });
+
+    const isAssignedTech = workOrder.assignedToId && workOrder.assignedToId === userId;
+    const isManagerOrAdmin = ['MANAGER', 'ADMIN'].includes(userRole);
+
+    if (!isAssignedTech && !isManagerOrAdmin) {
+      const error = new Error('FORBIDDEN: Only the assigned technician or a manager can start this work order.');
+      error.statusCode = 403;
+      throw error;
+    }
+
+    if (workOrder.status === 'IN_PROGRESS') {
+      const error = new Error(`CONFLICT: Work order '${workOrder.woNumber}' is already IN_PROGRESS (Started at: ${workOrder.startedAt}).`);
+      error.statusCode = 409;
+      throw error;
+    }
+
+    if (workOrder.status !== 'ASSIGNED') {
+      const error = new Error(`CONFLICT: Cannot start work order with status '${workOrder.status}'. Only ASSIGNED orders can be started.`);
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const conflictingActiveWo = await tx.workOrder.findFirst({
+      where: {
+        aircraftTail: workOrder.aircraftTail,
+        status: 'IN_PROGRESS',
+        id: { not: workOrder.id }
+      },
+      select: { woNumber: true }
+    });
+
+    if (conflictingActiveWo) {
+      const error = new Error(
+        `CONFLICT: Aircraft '${workOrder.aircraftTail}' already has an active work order '${conflictingActiveWo.woNumber}' IN_PROGRESS.`
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const now = new Date();
+    const updateResult = await tx.workOrder.updateMany({
+      where: { id: workOrder.id, status: 'ASSIGNED' },
+      data: { status: 'IN_PROGRESS', startedAt: now }
+    });
+
+    if (updateResult.count !== 1) {
+      const error = new Error('CONFLICT: Work order status changed concurrently. Please refresh and try again.');
+      error.statusCode = 409;
+      throw error;
+    }
+
+    return await tx.workOrder.findUnique({
+      where: { id: workOrder.id },
+      include: { tasks: { orderBy: { sequence: 'asc' } } }
+    });
   });
 
-  if (!workOrder) {
-    const error = new Error(`Work order '${trimmed}' not found.`);
-    error.statusCode = 404;
-    throw error;
-  }
+  const targetAircraft = updatedWorkOrder.aircraftId || updatedWorkOrder.aircraftTail;
+  try {
+    const syncRes = await lockAircraftForMaintenance(targetAircraft, {
+      workOrderId: updatedWorkOrder.id,
+      woNumber: updatedWorkOrder.woNumber
+    });
 
-  const userRole = (requestingUser.role || '').toUpperCase();
-  const userId = requestingUser.id || requestingUser.userId;
-
-  const isAssignedTech = workOrder.assignedToId && workOrder.assignedToId === userId;
-  const isManagerOrAdmin = ['MANAGER', 'ADMIN'].includes(userRole);
-
-  if (!isAssignedTech && !isManagerOrAdmin) {
-    const error = new Error('FORBIDDEN: Only the assigned technician or a manager can start this work order.');
-    error.statusCode = 403;
-    throw error;
-  }
-
-  if (workOrder.status === 'IN_PROGRESS') {
-    const error = new Error(`CONFLICT: Work order '${workOrder.woNumber}' is already IN_PROGRESS (Started at: ${workOrder.startedAt}).`);
-    error.statusCode = 409;
-    throw error;
-  }
-
-  if (workOrder.status !== 'ASSIGNED') {
-    const error = new Error(`CONFLICT: Cannot start work order with status '${workOrder.status}'. Only ASSIGNED orders can be started.`);
-    error.statusCode = 409;
-    throw error;
-  }
-
-  const now = new Date();
-  return await prisma.workOrder.update({
-    where: { id: workOrder.id },
-    data: {
-      status: 'IN_PROGRESS',
-      startedAt: now
-    },
-    include: {
-      tasks: { orderBy: { sequence: 'asc' } }
+    return {
+      ...updatedWorkOrder,
+      fleetSync: {
+        synced: true,
+        aircraftIdentifier: targetAircraft,
+        aircraftStatus: syncRes?.data?.status || 'IN_MAINTENANCE',
+        alreadyLocked: Boolean(syncRes?.alreadyLocked),
+        previousStatus: syncRes?.previousStatus || null
+      }
+    };
+  } catch (syncError) {
+    console.error(`❌ [Day 43 Fleet Sync] Lock failed for '${targetAircraft}'. Rolling back ${updatedWorkOrder.woNumber} to ASSIGNED.`);
+    try {
+      await prisma.workOrder.updateMany({
+        where: { id: updatedWorkOrder.id, status: 'IN_PROGRESS' },
+        data: { status: 'ASSIGNED', startedAt: null }
+      });
+    } catch (rollbackErr) {
+      console.error(`🚨 [CRITICAL] Rollback failed for ${updatedWorkOrder.woNumber}:`, rollbackErr.message);
     }
-  });
+
+    const propagatedError = new Error(
+      syncError.statusCode === 409
+        ? `CONFLICT: Cannot start work order because aircraft '${targetAircraft}' could not be locked in Fleet Service.`
+        : `SERVICE_UNAVAILABLE: Unable to lock aircraft '${targetAircraft}' in Fleet Service. Work order start rolled back.`,
+      { cause: syncError }
+    );
+    propagatedError.statusCode = syncError.statusCode || 503;
+    throw propagatedError;
+  }
 }
 
 const WO_VALID_STATUSES = ['ASSIGNED', 'IN_PROGRESS', 'QA_REVIEW', 'COMPLETED', 'CANCELLED'];
 const WO_VALID_PRIORITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
 const WO_VALID_CATEGORIES = ['PREVENTIVE', 'CORRECTIVE', 'INSPECTION'];
 const WO_VALID_SORT_FIELDS = ['priority', 'createdAt', 'woNumber'];
-const WO_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * Helper: Flexible Date Parser (Accepts YYYY-MM-DD or ISO Timestamps)

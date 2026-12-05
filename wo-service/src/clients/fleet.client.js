@@ -160,10 +160,29 @@ async function pingFleetHealth() {
   const response = await fleetClient.get('/health');
   return response.data;
 }
+/**
+ * DAY 43: Lock aircraft to IN_MAINTENANCE in fleet-service
+ */
+async function lockAircraftForMaintenance(aircraftIdentifier, metadata = {}) {
+  if (typeof aircraftIdentifier !== 'string' || !aircraftIdentifier.trim()) {
+    throw new Error('VALIDATION_ERROR: Aircraft ID or tail number is required for maintenance lock.');
+  }
+
+  const encodedId = encodeURIComponent(aircraftIdentifier.trim());
+  const response = await fleetClient.patch(
+    `/api/internal/aircraft/${encodedId}/maintenance-lock`,
+    metadata,
+    { headers: buildSystemHeaders() }
+  );
+
+  return response.data;
+}
+
 
 module.exports = {
   fleetClient,
   buildSystemHeaders,
   buildUserHeaders,
-  pingFleetHealth
+  pingFleetHealth,
+  lockAircraftForMaintenance
 };

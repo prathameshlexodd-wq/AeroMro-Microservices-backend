@@ -57,6 +57,8 @@ model Aircraft {
   status            AircraftStatus @default(ACTIVE)
   healthScore       Int            @default(100) @map("health_score")
   lastMaintenanceAt DateTime?      @map("last_maintenance_at")
+  activeMaintenanceWorkOrderId String?        @map("active_maintenance_work_order_id")
+  activeMaintenanceWoNumber    String?        @map("active_maintenance_wo_number")
   retiredAt         DateTime?      @map("retired_at")
   icao24            String?
   registration      String?

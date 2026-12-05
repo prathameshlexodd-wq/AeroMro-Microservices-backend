@@ -157,7 +157,7 @@ async function getMyWorkQueue(req, res) {
       ...queueData
     });
   } catch (error) {
-    console.error('❌ [WorkOrderController.getMyWorkQueue] Error:', error.message);
+    console.error(' [WorkOrderController.getMyWorkQueue] Error:', error.message);
     return res.status(500).json({
       status: 'INTERNAL_SERVER_ERROR',
       error: 'Failed to retrieve technician work queue',
@@ -219,6 +219,12 @@ async function startWorkOrder(req, res) {
       return res.status(409).json({
         status: 'CONFLICT',
         error: error.message.replace('CONFLICT: ', '')
+      });
+    }
+        if (error.statusCode === 503 || error.statusCode === 504) {
+      return res.status(error.statusCode).json({
+        status: 'SERVICE_UNAVAILABLE',
+        error: error.message.replace(/^SERVICE_UNAVAILABLE:\s*/, '')
       });
     }
 
