@@ -3,7 +3,65 @@ const axios = require('axios');
 const FLEET_SERVICE_URL = process.env.FLEET_SERVICE_URL || 'http://localhost:5001';
 const DEFAULT_TIMEOUT_MS = 5000;
 const ALLOWED_ROLES = ['ADMIN', 'MANAGER', 'TECHNICIAN', 'QA_OFFICER'];
-const NETWORK_ERROR_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET', 'EAI_AGAIN', 'EHOSTUNREACH']);
+const NETWORK_ERROR_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'ECONNRESET',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH'
+]);
+
+const MAX_RETRIES = 2; // Max 2 retries = total 3 attempts
+const BASE_RETRY_DELAY_MS = 300; // 300ms -> 600ms (+ jitter)
+const RETRYABLE_STATUS_CODES = new Set([502, 503, 504]);
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getStatusCode(error) {
+  return error?.statusCode ?? error?.response?.status ?? null;
+}
+
+function isRetryableError(error) {
+  if (!error || error.isConfigError) return false;
+
+  const statusCode = getStatusCode(error);
+  if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
+    return false; // Never retry 4xx
+  }
+
+  if (RETRYABLE_STATUS_CODES.has(statusCode) || error.isTimeout) {
+    return true;
+  }
+
+  const causeCode = error.cause?.code || error.code;
+  return Boolean(
+    causeCode &&
+    (causeCode === 'ECONNABORTED' || causeCode === 'ETIMEDOUT' || NETWORK_ERROR_CODES.has(causeCode))
+  );
+}
+
+async function executeWithRetry(operationName, requestFn) {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await requestFn();
+    } catch (error) {
+      if (attempt >= MAX_RETRIES || !isRetryableError(error)) {
+        throw error;
+      }
+      attempt += 1;
+      const jitterMs = Math.floor(Math.random() * 100);
+      const delayMs = BASE_RETRY_DELAY_MS * Math.pow(2, attempt - 1) + jitterMs;
+      console.warn(
+        `🔁 [WO -> Fleet Retry ${attempt}/${MAX_RETRIES}] ${operationName} failed (${getStatusCode(error) || error.message}). Retrying in ${delayMs}ms...`
+      );
+      await sleep(delayMs);
+    }
+  }
+}
 
 function getExpectedOrigin(baseUrl) {
   try {
@@ -157,11 +215,14 @@ function buildUserHeaders(userContext) {
 }
 
 async function pingFleetHealth() {
-  const response = await fleetClient.get('/health');
-  return response.data;
+  return executeWithRetry('GET /health', async () => {
+    const response = await fleetClient.get('/health');
+    return response.data;
+  });
 }
+
 /**
- * DAY 43: Lock aircraft to IN_MAINTENANCE in fleet-service
+ * DAY 43 + DAY 45: Lock aircraft to IN_MAINTENANCE with bounded retry
  */
 async function lockAircraftForMaintenance(aircraftIdentifier, metadata = {}) {
   if (typeof aircraftIdentifier !== 'string' || !aircraftIdentifier.trim()) {
@@ -169,20 +230,42 @@ async function lockAircraftForMaintenance(aircraftIdentifier, metadata = {}) {
   }
 
   const encodedId = encodeURIComponent(aircraftIdentifier.trim());
-  const response = await fleetClient.patch(
-    `/api/internal/aircraft/${encodedId}/maintenance-lock`,
-    metadata,
-    { headers: buildSystemHeaders() }
-  );
-
-  return response.data;
+  return executeWithRetry(`PATCH /api/internal/aircraft/${encodedId}/maintenance-lock`, async () => {
+    const response = await fleetClient.patch(
+      `/api/internal/aircraft/${encodedId}/maintenance-lock`,
+      metadata,
+      { headers: buildSystemHeaders() }
+    );
+    return response.data;
+  });
 }
 
+/**
+ * DAY 44 + DAY 45: Release lock & return aircraft to ACTIVE with bounded retry
+ */
+async function returnAircraftToService(aircraftIdentifier, metadata = {}) {
+  if (typeof aircraftIdentifier !== 'string' || !aircraftIdentifier.trim()) {
+    throw new Error('VALIDATION_ERROR: Aircraft ID or tail number is required for return-to-service.');
+  }
+
+  const encodedId = encodeURIComponent(aircraftIdentifier.trim());
+  return executeWithRetry(`PATCH /api/internal/aircraft/${encodedId}/return-to-service`, async () => {
+    const response = await fleetClient.patch(
+      `/api/internal/aircraft/${encodedId}/return-to-service`,
+      metadata,
+      { headers: buildSystemHeaders() }
+    );
+    return response.data;
+  });
+}
 
 module.exports = {
   fleetClient,
   buildSystemHeaders,
   buildUserHeaders,
   pingFleetHealth,
-  lockAircraftForMaintenance
+  lockAircraftForMaintenance,
+  returnAircraftToService,
+  getStatusCode,
+  isRetryableError
 };

@@ -413,9 +413,15 @@ router.patch(
         });
       }
 
-      const updateData = {
+        const updateData = {
         status: requestedStatus,
-        ...(requestedStatus === 'RETIRED' ? { retiredAt: new Date() } : {})
+        ...(requestedStatus === 'RETIRED' ? { retiredAt: new Date() } : {}),
+        ...(aircraft.status === 'IN_MAINTENANCE' && requestedStatus !== 'IN_MAINTENANCE'
+          ? {
+              activeMaintenanceWorkOrderId: null,
+              activeMaintenanceWoNumber: null
+            }
+          : {})
       };
 
       const updatedAircraft = await prisma.$transaction(async (tx) => {

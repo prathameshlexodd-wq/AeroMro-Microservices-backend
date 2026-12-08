@@ -149,8 +149,7 @@ async function syncAllFleetDueStatuses(db = prisma) {
 
 
 
-const { autoGenerateWorkOrder } = require('../clients/wo.client');
-
+const { autoGenerateWorkOrder, getStatusCode, isRetryableError } = require('../clients/wo.client');
 // Agar server crash/restart ho jaye toh 2 minute baad stale 'TRIGGERING' lock auto-expire ho jayega
 const WO_SYNC_STALE_LOCK_MS = 2 * 60 * 1000;
 
@@ -278,9 +277,13 @@ async function triggerAutoWorkOrdersForDueChecks(aircraftId, db = prisma) {
         ` Failed to auto-trigger WO for check ${check.id} (${check.checkType}):`,
         err.message
       );
+      const statusCode = getStatusCode(err);
       triggeredWorkOrders.push({
         checkId: check.id,
         checkType: check.checkType,
+        syncStatus: 'FAILED',
+        retryable: isRetryableError(err),
+        statusCode: statusCode ?? 503,
         error: err.message
       });
     }

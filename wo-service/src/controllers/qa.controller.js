@@ -170,7 +170,8 @@ async function qaApprove(req, res) {
       status: 'SUCCESS',
       message: `Work order '${result.workOrder.woNumber}' approved by QA and marked COMPLETED.`,
       data: result.workOrder,
-      auditLog: result.auditLog
+      auditLog: result.auditLog,
+      fleetSync: result.fleetSync
     });
   } catch (error) {
     return handleQaError(res, error, 'qaApprove', 'Failed to approve work order');
