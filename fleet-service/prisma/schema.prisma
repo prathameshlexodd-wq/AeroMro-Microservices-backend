@@ -37,6 +37,11 @@ enum FlightLogSource {
   MANUAL
   TRACKING
 }
+enum WoSyncStatus {
+  IDLE
+  TRIGGERING
+  LINKED
+}
 
 model Aircraft {
   id                String         @id @default(uuid())
@@ -92,20 +97,26 @@ model FlightLog {
   @@map("flight_logs")
 }
 
+
+
 model MaintenanceCheck {
-  id                     String      @id @default(uuid())
-  aircraftId             String      @map("aircraft_id")
-  checkType              CheckType   @map("check_type")
-  intervalHours          Decimal?    @map("interval_hours") @db.Decimal(10, 2)
-  dueAtHours             Decimal?    @map("due_at_hours") @db.Decimal(10, 2)
-  dueAtCycles            Int?        @map("due_at_cycles")
-  dueAtDate              DateTime?   @map("due_at_date")
-  dueDate                DateTime?   @map("due_date")
-  status                 CheckStatus @default(SCHEDULED)
-  estimatedDowntimeHours Int?        @map("estimated_downtime_hours")
-  completedAt            DateTime?   @map("completed_at")
+  id                     String       @id @default(uuid())
+  aircraftId             String       @map("aircraft_id")
+  checkType              CheckType    @map("check_type")
+  intervalHours          Decimal?     @map("interval_hours") @db.Decimal(10, 2)
+  dueAtHours             Decimal?     @map("due_at_hours") @db.Decimal(10, 2)
+  dueAtCycles            Int?         @map("due_at_cycles")
+  dueAtDate              DateTime?    @map("due_at_date")
+  dueDate                DateTime?    @map("due_date")
+  status                 CheckStatus  @default(SCHEDULED)
+  estimatedDowntimeHours Int?         @map("estimated_downtime_hours")
+  completedAt            DateTime?    @map("completed_at")
+  workOrderId            String?      @map("work_order_id")
+  workOrderNumber        String?      @map("work_order_number")
+  woSyncStatus           WoSyncStatus @default(IDLE) @map("wo_sync_status")
+  woSyncStartedAt        DateTime?    @map("wo_sync_started_at")
   notes                  String?
-  createdAt              DateTime    @default(now()) @map("created_at")
+  createdAt              DateTime     @default(now()) @map("created_at")
 
   aircraft Aircraft @relation(fields: [aircraftId], references: [id], onDelete: Cascade)
 
