@@ -141,10 +141,191 @@ router.patch(
         });
       }
 
-      console.error('❌ [Fleet Internal Maintenance-Lock] Error:', error.message);
+      console.error(' [Fleet Internal Maintenance-Lock] Error:', error.message);
       return res.status(500).json({
         status: 'INTERNAL_SERVER_ERROR',
         error: 'Failed to lock aircraft for maintenance.'
+      });
+    }
+  }
+);
+
+/**
+ * DAY 44 (Production-Ready): PATCH /api/internal/aircraft/:id/return-to-service
+ * 1. Always marks the completed Work Order's linked MaintenanceCheck(s) as COMPLETED.
+ * 2. Always releases activeMaintenanceWorkOrderId if held by this Work Order (prevents deadlock).
+ * 3. Transitions aircraft to ACTIVE ONLY if no other active WOs and no OVERDUE checks remain.
+ */
+router.patch(
+  '/aircraft/:id/return-to-service',
+  requireInternalService,
+  async (req, res) => {
+    try {
+      const rawId = req.params.id;
+      if (typeof rawId !== 'string' || !rawId.trim()) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          error: 'Aircraft ID or tail number is required.'
+        });
+      }
+
+      const { workOrderId, woNumber, otherActiveWorkOrdersCount = 0 } = req.body || {};
+      if (typeof workOrderId !== 'string' || !UUID_REGEX.test(workOrderId.trim())) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          error: 'Valid workOrderId (UUID) is required to release maintenance lock.'
+        });
+      }
+
+      if (!Number.isInteger(otherActiveWorkOrdersCount) || otherActiveWorkOrdersCount < 0) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          error: 'otherActiveWorkOrdersCount must be a non-negative integer.'
+        });
+      }
+
+      const trimmedId = rawId.trim();
+      const isUuid = UUID_REGEX.test(trimmedId);
+      const trimmedWoId = workOrderId.trim();
+      const trimmedWoNumber = typeof woNumber === 'string' && woNumber.trim()
+        ? woNumber.trim().toUpperCase()
+        : null;
+
+      const result = await prisma.$transaction(async (tx) => {
+        // 1. Pessimistic Row Lock (FOR UPDATE)
+        const lockedRows = isUuid
+          ? await tx.$queryRaw`SELECT id FROM aircraft WHERE id = ${trimmedId} FOR UPDATE`
+          : await tx.$queryRaw`SELECT id FROM aircraft WHERE tail_number = ${trimmedId.toUpperCase()} FOR UPDATE`;
+
+        if (!lockedRows || lockedRows.length === 0) {
+          const err = new Error(`NOT_FOUND: Aircraft '${trimmedId}' not found.`);
+          err.statusCode = 404;
+          throw err;
+        }
+
+        const aircraft = await tx.aircraft.findUnique({
+          where: { id: lockedRows[0].id }
+        });
+
+        if (aircraft.status === 'RETIRED') {
+          const err = new Error(`CONFLICT: Aircraft '${aircraft.tailNumber}' is RETIRED and cannot return to service.`);
+          err.statusCode = 409;
+          throw err;
+        }
+
+        const now = new Date();
+
+        // 2. ALWAYS mark MaintenanceCheck(s) linked to this Work Order as COMPLETED
+        // (No 409 throw inside tx, so this never rolls back!)
+        const completedChecksResult = await tx.maintenanceCheck.updateMany({
+          where: {
+            aircraftId: aircraft.id,
+            workOrderId: trimmedWoId,
+            status: { not: 'COMPLETED' }
+          },
+          data: {
+            status: 'COMPLETED',
+            completedAt: now
+          }
+        });
+
+        // 3. Check lock ownership without blocking check completion
+        const lockHeldByThisWo = aircraft.activeMaintenanceWorkOrderId === trimmedWoId;
+        const lockHeldByOtherWo = Boolean(
+          aircraft.activeMaintenanceWorkOrderId &&
+          aircraft.activeMaintenanceWorkOrderId !== trimmedWoId
+        );
+
+        // 4. Count remaining OVERDUE checks on this aircraft
+        const remainingOverdueCount = await tx.maintenanceCheck.count({
+          where: {
+            aircraftId: aircraft.id,
+            status: 'OVERDUE'
+          }
+        });
+
+        // 5. Decide whether aircraft can safely return to ACTIVE
+        let reason = 'RETURNED_TO_SERVICE';
+        if (lockHeldByOtherWo) {
+          reason = 'ANOTHER_WORK_ORDER_HOLDS_LOCK';
+        } else if (otherActiveWorkOrdersCount > 0) {
+          reason = 'OTHER_ACTIVE_WORK_ORDERS_REMAIN';
+        } else if (remainingOverdueCount > 0) {
+          reason = 'OVERDUE_CHECKS_REMAIN';
+        }
+
+        const canReturnToActive =
+          !lockHeldByOtherWo &&
+          otherActiveWorkOrdersCount === 0 &&
+          remainingOverdueCount === 0;
+
+        const updateData = {};
+        if (lockHeldByThisWo) {
+          updateData.activeMaintenanceWorkOrderId = null;
+          updateData.activeMaintenanceWoNumber = null;
+        }
+        if (canReturnToActive) {
+          updateData.status = 'ACTIVE';
+          updateData.lastMaintenanceAt = now;
+        }
+
+        if (Object.keys(updateData).length > 0) {
+          await tx.aircraft.update({
+            where: { id: aircraft.id },
+            data: updateData
+          });
+        }
+
+        // 6. Recalculate Health Score inside the same transaction
+        const healthResult = await recalculateAircraftHealth(aircraft.id, tx);
+
+        return {
+          aircraft: healthResult.aircraft || (await tx.aircraft.findUnique({ where: { id: aircraft.id } })),
+          lockReleased: lockHeldByThisWo,
+          returnedToService: canReturnToActive,
+          completedChecksCount: completedChecksResult.count,
+          remainingOverdueCount,
+          otherActiveWorkOrdersCount,
+          woNumber: trimmedWoNumber,
+          reason
+        };
+      });
+
+      const statusMsg = result.returnedToService
+        ? `Aircraft '${result.aircraft.tailNumber}' returned to ACTIVE service.`
+        : `Work order lock/check updated for '${result.aircraft.tailNumber}', aircraft kept in '${result.aircraft.status}' (${result.reason}).`;
+
+      return res.status(200).json({
+        status: 'SUCCESS',
+        message: statusMsg,
+        data: result.aircraft,
+        meta: {
+          lockReleased: result.lockReleased,
+          returnedToService: result.returnedToService,
+          completedChecksCount: result.completedChecksCount,
+          remainingOverdueCount: result.remainingOverdueCount,
+          otherActiveWorkOrdersCount: result.otherActiveWorkOrdersCount,
+          reason: result.reason
+        }
+      });
+    } catch (error) {
+      if (error.statusCode === 404) {
+        return res.status(404).json({
+          status: 'NOT_FOUND',
+          error: error.message.replace(/^NOT_FOUND:\s*/, '')
+        });
+      }
+      if (error.statusCode === 409) {
+        return res.status(409).json({
+          status: 'CONFLICT',
+          error: error.message.replace(/^CONFLICT:\s*/, '')
+        });
+      }
+
+      console.error('[Fleet Internal Return-To-Service] Error:', error.message);
+      return res.status(500).json({
+        status: 'INTERNAL_SERVER_ERROR',
+        error: 'Failed to process aircraft return-to-service.'
       });
     }
   }

@@ -1,6 +1,6 @@
 const { Prisma } = require('@prisma/client');
 const prisma = require('../prisma');
-
+const { returnAircraftToService, getStatusCode, isRetryableError } = require('../clients/fleet.client');
 const VALID_PRIORITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -607,8 +607,9 @@ async function qaApprove(identifier, payload = {}, requestingUser) {
     }
   }
 
-  // 3. Atomic Transaction with Pessimistic Row Lock (FOR UPDATE)
-  return await prisma.$transaction(async (tx) => {
+
+// }  // 3. Atomic Transaction with Pessimistic Row Lock + Aircraft Advisory Lock
+  const txResult = await prisma.$transaction(async (tx) => {
     const lockedRows = isIdentifierUuid
       ? await tx.$queryRaw`SELECT id FROM work_orders WHERE id = ${trimmedId} FOR UPDATE`
       : await tx.$queryRaw`SELECT id FROM work_orders WHERE wo_number = ${trimmedId.toUpperCase()} FOR UPDATE`;
@@ -625,6 +626,9 @@ async function qaApprove(identifier, payload = {}, requestingUser) {
         tasks: { orderBy: { sequence: 'asc' } }
       }
     });
+
+    // Serialize concurrent start/approve operations for the same aircraft tail
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${workOrder.aircraftTail}))`;
 
     // 4. Lifecycle State Guard: Must be in QA_REVIEW
     if (workOrder.status === 'COMPLETED') {
@@ -689,7 +693,16 @@ async function qaApprove(identifier, payload = {}, requestingUser) {
       }
     });
 
-    // 8. Return freshly updated Work Order with tasks & auditLogs
+    // 8. Check if any other active Work Orders still exist on the same aircraft
+    const otherActiveCount = await tx.workOrder.count({
+      where: {
+        aircraftTail: workOrder.aircraftTail,
+        id: { not: workOrder.id },
+        status: { in: ['ASSIGNED', 'IN_PROGRESS', 'QA_REVIEW'] }
+      }
+    });
+
+    // 9. Return freshly updated Work Order with tasks & auditLogs
     const updatedOrder = await tx.workOrder.findUnique({
       where: { id: workOrder.id },
       include: {
@@ -700,10 +713,48 @@ async function qaApprove(identifier, payload = {}, requestingUser) {
 
     return {
       workOrder: updatedOrder,
-      auditLog
+      auditLog,
+      otherActiveCount
     };
   });
+
+  // 10. ALWAYS sync with fleet-service after commit (releases lock + completes check)
+  let fleetSync;
+  try {
+    const fleetResponse = await returnAircraftToService(txResult.workOrder.aircraftTail, {
+      workOrderId: txResult.workOrder.id,
+      woNumber: txResult.workOrder.woNumber,
+      otherActiveWorkOrdersCount: txResult.otherActiveCount
+    });
+
+    fleetSync = {
+      synced: true,
+      ...(fleetResponse?.meta || {}),
+      aircraftStatus: fleetResponse?.data?.status || null,
+      healthScore: fleetResponse?.data?.healthScore ?? null
+    };
+   } catch (syncError) {
+    console.error(
+      ` [QA Approve Fleet Sync Failed] WO '${txResult.workOrder.woNumber}' (${txResult.workOrder.aircraftTail}):`,
+      syncError.message
+    );
+    fleetSync = {
+      synced: false,
+      retryable: isRetryableError(syncError),
+      statusCode: getStatusCode(syncError) ?? 503,
+      otherActiveWorkOrdersCount: txResult.otherActiveCount,
+      error: syncError.response?.data?.error || syncError.message
+    };
+  }
+
+  return {
+    workOrder: txResult.workOrder,
+    auditLog: txResult.auditLog,
+    fleetSync
+  };
 }
+
+
 module.exports = {
   sendToQa,
   getQaReviewQueue,

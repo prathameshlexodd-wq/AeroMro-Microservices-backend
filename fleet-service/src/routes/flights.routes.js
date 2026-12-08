@@ -101,6 +101,8 @@ router.post(
     try {
       const {
         aircraftId,
+        tailNumber,
+        aircraftTail,
         flightNumber,
         route,
         origin,
@@ -113,14 +115,15 @@ router.post(
         source = 'MANUAL'
       } = req.body || {};
 
-      // Validate aircraft ID.
+          // Validate aircraft ID or tail number.
+      const rawIdentifier = aircraftId ?? tailNumber ?? aircraftTail;
       if (
-        typeof aircraftId !== 'string' ||
-        !aircraftId.trim()
+        typeof rawIdentifier !== 'string' ||
+        !rawIdentifier.trim()
       ) {
         return res.status(400).json({
           status: 'VALIDATION_ERROR',
-          message: 'aircraftId is required.'
+          message: 'aircraftId or tailNumber is required.'
         });
       }
 
@@ -240,9 +243,14 @@ router.post(
         });
       }
 
-      // Verify that the aircraft exists.
+      // Verify that the aircraft exists (supports UUID or tail number).
+      const trimmedIdentifier = rawIdentifier.trim();
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(trimmedIdentifier);
+
       const aircraft = await prisma.aircraft.findUnique({
-        where: { id: aircraftId.trim() },
+        where: isUuid
+          ? { id: trimmedIdentifier }
+          : { tailNumber: trimmedIdentifier.toUpperCase() },
         select: {
           id: true,
           tailNumber: true,

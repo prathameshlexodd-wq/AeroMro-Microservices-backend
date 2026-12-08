@@ -3,7 +3,65 @@ const axios = require('axios');
 const WORK_ORDERS_SERVICE_URL = process.env.WORK_ORDERS_SERVICE_URL || 'http://localhost:5002';
 const DEFAULT_TIMEOUT_MS = 5000;
 const ALLOWED_ROLES = ['ADMIN', 'MANAGER', 'TECHNICIAN', 'QA_OFFICER'];
-const NETWORK_ERROR_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET', 'EAI_AGAIN', 'EHOSTUNREACH']);
+const NETWORK_ERROR_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'ECONNRESET',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH'
+]);
+
+const MAX_RETRIES = 2; // Max 2 retries = total 3 attempts
+const BASE_RETRY_DELAY_MS = 300; // 300ms -> 600ms (+ jitter)
+const RETRYABLE_STATUS_CODES = new Set([502, 503, 504]);
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getStatusCode(error) {
+  return error?.statusCode ?? error?.response?.status ?? null;
+}
+
+function isRetryableError(error) {
+  if (!error || error.isConfigError) return false;
+
+  const statusCode = getStatusCode(error);
+  if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
+    return false; // Never retry 4xx
+  }
+
+  if (RETRYABLE_STATUS_CODES.has(statusCode) || error.isTimeout) {
+    return true;
+  }
+
+  const causeCode = error.cause?.code || error.code;
+  return Boolean(
+    causeCode &&
+    (causeCode === 'ECONNABORTED' || causeCode === 'ETIMEDOUT' || NETWORK_ERROR_CODES.has(causeCode))
+  );
+}
+
+async function executeWithRetry(operationName, requestFn) {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await requestFn();
+    } catch (error) {
+      if (attempt >= MAX_RETRIES || !isRetryableError(error)) {
+        throw error;
+      }
+      attempt += 1;
+      const jitterMs = Math.floor(Math.random() * 100);
+      const delayMs = BASE_RETRY_DELAY_MS * Math.pow(2, attempt - 1) + jitterMs;
+      console.warn(
+        `🔁 [Fleet -> WO Retry ${attempt}/${MAX_RETRIES}] ${operationName} failed (${getStatusCode(error) || error.message}). Retrying in ${delayMs}ms...`
+      );
+      await sleep(delayMs);
+    }
+  }
+}
 
 function getExpectedOrigin(baseUrl) {
   try {
@@ -157,12 +215,14 @@ function buildUserHeaders(userContext) {
 }
 
 async function pingWoHealth() {
-  const response = await woClient.get('/health');
-  return response.data;
+  return executeWithRetry('GET /health', async () => {
+    const response = await woClient.get('/health');
+    return response.data;
+  });
 }
 
 /**
- * DAY 42: Trigger Work Order Auto-Generation in wo-service
+ * DAY 42 + DAY 45: Trigger Work Order Auto-Generation with bounded retry
  */
 async function autoGenerateWorkOrder({
   aircraftId,
@@ -172,21 +232,23 @@ async function autoGenerateWorkOrder({
   title,
   description
 }) {
-  const response = await woClient.post(
-    '/api/work-orders/auto-generate',
-    {
-      aircraftId,
-      aircraftTail,
-      checkType,
-      priority,
-      title,
-      description
-    },
-    {
-      headers: buildSystemHeaders()
-    }
-  );
-  return response.data;
+  return executeWithRetry(`POST /api/work-orders/auto-generate (${aircraftTail})`, async () => {
+    const response = await woClient.post(
+      '/api/work-orders/auto-generate',
+      {
+        aircraftId,
+        aircraftTail,
+        checkType,
+        priority,
+        title,
+        description
+      },
+      {
+        headers: buildSystemHeaders()
+      }
+    );
+    return response.data;
+  });
 }
 
 module.exports = {
@@ -194,5 +256,7 @@ module.exports = {
   buildSystemHeaders,
   buildUserHeaders,
   pingWoHealth,
-  autoGenerateWorkOrder
+  autoGenerateWorkOrder,
+  getStatusCode,
+  isRetryableError
 };
