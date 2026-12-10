@@ -130,6 +130,43 @@ async function refreshToken(req, res) {
   }
 }
 
+
+/**
+ * POST /api/auth/logout
+ */
+async function logout(req, res) {
+  try {
+    const refreshToken = req.body?.refreshToken;
+    const result = await authService.logoutUser({ refreshToken });
+
+    return res.status(200).json({
+      status: 'SUCCESS',
+      message: 'Logged out successfully.',
+      ...result
+    });
+  } catch (error) {
+    if (error.statusCode === 400) {
+      return res.status(400).json({
+        status: 'VALIDATION_ERROR',
+        message: error.message
+      });
+    }
+    if (error.statusCode === 401) {
+      return res.status(401).json({
+        status: 'UNAUTHORIZED',
+        message: error.message
+      });
+    }
+
+    console.error('[Auth Controller - Logout Error]:', error);
+    return res.status(error.statusCode || 500).json({
+      status: 'ERROR',
+      message: error.message || 'Failed to process logout.'
+    });
+  }
+}
+
+
 // Inter-service User Lookup by ID
 async function getUserById(req, res, next) {
   try {
@@ -191,5 +228,6 @@ module.exports = {
   login,
   refreshToken,
   getTechnicians,
-  getUserById
+  getUserById,
+  logout
 };

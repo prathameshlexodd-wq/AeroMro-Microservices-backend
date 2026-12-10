@@ -1,6 +1,7 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const prisma = require('../config/prisma');
+const crypto = require('crypto');
 
 /**
  * Helper: Secrets & Expiries
@@ -11,6 +12,9 @@ const getRefreshSecret = () =>
 
 const ACCESS_TOKEN_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '15m'; // 15 minutes access token
 const REFRESH_TOKEN_EXPIRES_IN = process.env.JWT_REFRESH_EXPIRES_IN || '7d'; // 7 days refresh token
+function hashToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
 
 /**
  * Register a new user
@@ -94,15 +98,15 @@ async function loginUser({ email, password }) {
   );
 
   // 2. Generate Long-lived Refresh Token
-  const refreshToken = jwt.sign(
+    const refreshToken = jwt.sign(
     {
       userId: user.id,
-      type: 'REFRESH'
+      type: 'REFRESH',
+      jti: crypto.randomUUID()
     },
     refreshSecret,
     { expiresIn: REFRESH_TOKEN_EXPIRES_IN, algorithm: 'HS256' }
   );
-
   return {
     token: accessToken,
     accessToken,
@@ -118,16 +122,14 @@ async function loginUser({ email, password }) {
   };
 }
 
-/**
- * Refresh Access Token using valid Refresh Token
- */
 async function refreshAccessToken({ refreshToken }) {
-  if (!refreshToken) {
+  if (!refreshToken || typeof refreshToken !== 'string' || !refreshToken.trim()) {
     const error = new Error('Refresh token is required.');
     error.statusCode = 400;
     throw error;
   }
 
+  const trimmedToken = refreshToken.trim();
   const refreshSecret = getRefreshSecret();
   const jwtSecret = getJwtSecret();
 
@@ -137,10 +139,10 @@ async function refreshAccessToken({ refreshToken }) {
     throw error;
   }
 
-  // 1. Verify Refresh Token
+  // 1. Verify signature & expiry
   let decoded;
   try {
-    decoded = jwt.verify(refreshToken, refreshSecret);
+    decoded = jwt.verify(trimmedToken, refreshSecret);
   } catch (err) {
     const error = new Error(
       err.name === 'TokenExpiredError'
@@ -151,25 +153,61 @@ async function refreshAccessToken({ refreshToken }) {
     throw error;
   }
 
-  // Guard: Ensure this is indeed a refresh token
-  if (decoded.type !== 'REFRESH' || !decoded.userId) {
+  if (decoded.type !== 'REFRESH' || typeof decoded.userId !== 'string' || !decoded.userId.trim()) {
     const error = new Error('Invalid token type provided.');
     error.statusCode = 401;
     throw error;
   }
 
-  // 2. Fetch fresh user details from database (checks if user still exists/active)
-  const user = await prisma.user.findUnique({
-    where: { id: decoded.userId }
+  // 2. Compute hash BEFORE DB usage
+  const incomingHash = hashToken(trimmedToken);
+  const oldExpiresAt = Number.isInteger(decoded.exp)
+    ? new Date(decoded.exp * 1000)
+    : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+  // 3. Atomic transaction: check revoked + claim old token (UNIQUE constraint stops concurrent replay)
+  const user = await prisma.$transaction(async (tx) => {
+    const existingRevoked = await tx.revokedRefreshToken.findUnique({
+      where: { tokenHash: incomingHash }
+    });
+
+    if (existingRevoked) {
+      const error = new Error('Refresh token has been revoked. Please login again.');
+      error.statusCode = 401;
+      throw error;
+    }
+
+    const foundUser = await tx.user.findUnique({
+      where: { id: decoded.userId }
+    });
+
+    if (!foundUser) {
+      const error = new Error('User no longer exists. Access revoked.');
+      error.statusCode = 401;
+      throw error;
+    }
+
+    try {
+      await tx.revokedRefreshToken.create({
+        data: {
+          tokenHash: incomingHash,
+          userId: foundUser.id,
+          expiresAt: oldExpiresAt
+        }
+      });
+    } catch (dbErr) {
+      if (dbErr?.code === 'P2002') {
+        const error = new Error('Refresh token has already been used or revoked.');
+        error.statusCode = 401;
+        throw error;
+      }
+      throw dbErr;
+    }
+
+    return foundUser;
   });
 
-  if (!user) {
-    const error = new Error('User no longer exists. Access revoked.');
-    error.statusCode = 401;
-    throw error;
-  }
-
-  // 3. Issue brand new Access Token
+  // 4. Issue brand new Access Token + unique rotated Refresh Token
   const newAccessToken = jwt.sign(
     {
       userId: user.id,
@@ -181,11 +219,11 @@ async function refreshAccessToken({ refreshToken }) {
     { expiresIn: ACCESS_TOKEN_EXPIRES_IN, algorithm: 'HS256' }
   );
 
-  // 4. Issue rotated Refresh Token (Best Security Practice)
   const newRefreshToken = jwt.sign(
     {
       userId: user.id,
-      type: 'REFRESH'
+      type: 'REFRESH',
+      jti: crypto.randomUUID()
     },
     refreshSecret,
     { expiresIn: REFRESH_TOKEN_EXPIRES_IN, algorithm: 'HS256' }
@@ -200,8 +238,69 @@ async function refreshAccessToken({ refreshToken }) {
   };
 }
 
+/**
+ * Logout user: Strictly verify signature/type/userId/exp (allowing expired tokens),
+ * hash token, and idempotently revoke it in DB.
+ */
+async function logoutUser({ refreshToken }) {
+  if (refreshToken === undefined || refreshToken === null || refreshToken === '') {
+    return { loggedOut: true, tokenRevoked: false };
+  }
+
+  if (typeof refreshToken !== 'string' || !refreshToken.trim()) {
+    const error = new Error('Invalid refresh token format.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const refreshSecret = getRefreshSecret();
+  if (!refreshSecret) {
+    const error = new Error('JWT refresh secret is not configured.');
+    error.statusCode = 500;
+    throw error;
+  }
+
+  const trimmedToken = refreshToken.trim();
+  let decoded;
+  try {
+    decoded = jwt.verify(trimmedToken, refreshSecret, { ignoreExpiration: true });
+  } catch {
+    const error = new Error('Invalid refresh token.');
+    error.statusCode = 401;
+    throw error;
+  }
+
+  if (
+    !decoded ||
+    decoded.type !== 'REFRESH' ||
+    typeof decoded.userId !== 'string' ||
+    !decoded.userId.trim() ||
+    !Number.isInteger(decoded.exp)
+  ) {
+    const error = new Error('Invalid refresh token claims.');
+    error.statusCode = 401;
+    throw error;
+  }
+
+  const tokenHash = hashToken(trimmedToken);
+  const expiresAt = new Date(decoded.exp * 1000);
+
+  await prisma.revokedRefreshToken.upsert({
+    where: { tokenHash },
+    update: {},
+    create: {
+      tokenHash,
+      userId: decoded.userId.trim(),
+      expiresAt
+    }
+  });
+
+  return { loggedOut: true, tokenRevoked: true };
+}
+
 module.exports = {
   registerUser,
   loginUser,
-  refreshAccessToken
+  refreshAccessToken,
+  logoutUser
 };

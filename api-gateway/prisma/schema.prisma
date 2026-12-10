@@ -26,3 +26,15 @@ model User {
 
   @@map("users")
 }
+
+model RevokedRefreshToken {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique @map("token_hash")
+  userId    String?  @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  revokedAt DateTime @default(now()) @map("revoked_at")
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("revoked_refresh_tokens")
+}
