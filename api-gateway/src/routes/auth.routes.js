@@ -182,6 +182,9 @@ router.post('/login', loginLimiter, authController.login);
 // POST /api/auth/refresh 
 router.post('/refresh', authController.refreshToken);
 
+// POST /api/auth/logout
+router.post('/logout', authController.logout);
+
 router.get('/technicians', authController.getTechnicians);
 
 // Inter-service & Admin user lookup
