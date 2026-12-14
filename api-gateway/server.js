@@ -95,16 +95,12 @@ app.use(
 app.use(
   "/api/work-orders",
   verifyToken,
-   (req, res, next) => {
-    const sub = req.url.startsWith("/") ? req.url : "/" + req.url;
-    req.url = "/api/work-orders" + sub;
-    next();
-  },
   createProxyMiddleware({
     target: process.env.WORK_ORDERS_SERVICE_URL || "http://localhost:5002",
     changeOrigin: true,
     timeout: 10000,
     proxyTimeout: 10000,
+    pathRewrite: (path) => "/api/work-orders" + (path === "/" ? "" : path),
     on: {
       proxyReq: (proxyReq, req, res) => {
         // 1. STRIP / DELETE any client-supplied internal headers (Security Defense)

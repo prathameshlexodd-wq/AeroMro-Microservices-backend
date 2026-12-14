@@ -22,7 +22,7 @@ const woProxy = createProxyMiddleware({
       console.log(`[WO Proxy] 🔀 ${req.method} ${req.url} -> ${WO_SERVICE_URL}${req.url}`);
     },
     error: (err, req, res) => {
-      console.error('[WO Proxy Error] ❌', err.message);
+      console.error('[WO Proxy Error]', err.message);
       if (res && !res.headersSent) {
         res.writeHead(503, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
@@ -35,3 +35,6 @@ const woProxy = createProxyMiddleware({
 });
 
 module.exports = { woProxy };
+
+
+
