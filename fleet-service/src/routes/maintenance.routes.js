@@ -516,6 +516,280 @@ router.post(
   }
 );
 
+// ============================================================================
+// FLEET-WIDE MAINTENANCE SCHEDULE LIST (Sorted by Urgency)
+// Route: GET /api/fleet/maintenance
+// Query: ?tab=ACTIVE|COMPLETED|ALL & ?checkType=A_CHECK & ?search=VT- & ?page=1 & ?limit=10
+// Access: All Authenticated Users
+// ============================================================================
+router.get(
+  '/',
+  requireAuth,
+  async (req, res) => {
+    try {
+      const {
+        tab = 'ACTIVE',
+        checkType,
+        search,
+        page = '1',
+        limit = '10'
+      } = req.query;
+
+      const pageNum = Number(page);
+      const pageSize = Number(limit);
+
+      if (!Number.isInteger(pageNum) || pageNum < 1) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'page must be a positive integer.'
+        });
+      }
+
+      if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'limit must be an integer between 1 and 100.'
+        });
+      }
+
+      const normalizedTab = String(tab || 'ACTIVE').trim().toUpperCase();
+      if (!['ACTIVE', 'COMPLETED', 'ALL'].includes(normalizedTab)) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          message: 'tab must be one of: ACTIVE, COMPLETED, ALL.'
+        });
+      }
+
+      const baseWhere = {};
+
+      if (
+        typeof checkType === 'string' &&
+        checkType.trim() &&
+        checkType.trim().toUpperCase() !== 'ALL'
+      ) {
+        const normalizedType = checkType.trim().toUpperCase();
+        if (!ALLOWED_CHECK_TYPES.includes(normalizedType)) {
+          return res.status(400).json({
+            status: 'VALIDATION_ERROR',
+            message: `checkType must be one of: ${ALLOWED_CHECK_TYPES.join(', ')}.`
+          });
+        }
+        baseWhere.checkType = normalizedType;
+      }
+
+      if (typeof search === 'string' && search.trim()) {
+        const q = search.trim();
+        if (q.length > 100) {
+          return res.status(400).json({
+            status: 'VALIDATION_ERROR',
+            message: 'Search must not exceed 100 characters.'
+          });
+        }
+        baseWhere.OR = [
+          { notes: { contains: q, mode: 'insensitive' } },
+          { workOrderNumber: { contains: q, mode: 'insensitive' } },
+          { aircraft: { tailNumber: { contains: q, mode: 'insensitive' } } },
+          { aircraft: { model: { contains: q, mode: 'insensitive' } } },
+          { aircraft: { baseAirport: { contains: q, mode: 'insensitive' } } }
+        ];
+      }
+
+      const ACTIVE_STATUSES = ['OVERDUE', 'IN_PROGRESS', 'DUE', 'SCHEDULED'];
+      const where = { ...baseWhere };
+
+      if (normalizedTab === 'ACTIVE') {
+        where.status = { in: ACTIVE_STATUSES };
+      } else if (normalizedTab === 'COMPLETED') {
+        where.status = 'COMPLETED';
+      } else {
+        where.status = { in: [...ACTIVE_STATUSES, 'COMPLETED'] };
+      }
+
+      const [groupedCounts, matchingChecks] = await Promise.all([
+        prisma.maintenanceCheck.groupBy({
+          by: ['status'],
+          where: baseWhere,
+          _count: { status: true }
+        }),
+        prisma.maintenanceCheck.findMany({
+          where,
+          include: {
+            aircraft: {
+              select: {
+                id: true,
+                tailNumber: true,
+                model: true,
+                manufacturer: true,
+                baseAirport: true,
+                totalFlightHours: true,
+                totalCycles: true,
+                status: true
+              }
+            }
+          }
+        })
+      ]);
+
+      const summary = {
+        total: 0,
+        activeCount: 0,
+        completedCount: 0,
+        inProgressCount: 0,
+        overdueCount: 0,
+        dueCount: 0,
+        scheduledCount: 0
+      };
+
+      for (const row of groupedCounts) {
+        const c = Number(row._count?.status || 0);
+        if (row.status === 'COMPLETED') {
+          summary.completedCount += c;
+          summary.total += c;
+        } else if (ACTIVE_STATUSES.includes(row.status)) {
+          summary.activeCount += c;
+          summary.total += c;
+          if (row.status === 'IN_PROGRESS') summary.inProgressCount += c;
+          if (row.status === 'OVERDUE') summary.overdueCount += c;
+          if (row.status === 'DUE') summary.dueCount += c;
+          if (row.status === 'SCHEDULED') summary.scheduledCount += c;
+        }
+      }
+
+      const now = new Date();
+      const todayUtcMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+      const MS_PER_DAY = 1000 * 60 * 60 * 24;
+      const ASSUMED_DAILY_FH = 10;
+
+      const parseValidDate = (val) => {
+        if (!val) return null;
+        const d = new Date(val);
+        return Number.isFinite(d.getTime()) ? d : null;
+      };
+
+      const getUrgencyTier = (status, daysRemaining, remainingHours) => {
+        if (status === 'COMPLETED') return 5;
+        if (
+          status === 'OVERDUE' ||
+          (daysRemaining !== null && daysRemaining < 0) ||
+          (remainingHours !== null && remainingHours <= 0)
+        ) {
+          return 1;
+        }
+        if (status === 'IN_PROGRESS') return 2;
+        if (status === 'DUE') return 3;
+        return 4; // SCHEDULED
+      };
+
+      const enriched = matchingChecks.map((check) => {
+        const rawCurrentHours = Number(check.aircraft?.totalFlightHours ?? 0);
+        const hasValidCurrentHours = Number.isFinite(rawCurrentHours);
+        if (!hasValidCurrentHours) {
+          console.warn(
+            `[Fleet Service] Invalid totalFlightHours for aircraft ${check.aircraftId}:`,
+            check.aircraft?.totalFlightHours
+          );
+        }
+
+        const rawDueAtHours = check.dueAtHours == null ? null : Number(check.dueAtHours);
+        const dueAtHours =
+          rawDueAtHours !== null && Number.isFinite(rawDueAtHours) ? rawDueAtHours : null;
+
+        const rawIntervalHours =
+          check.intervalHours == null ? null : Number(check.intervalHours);
+        const intervalHours =
+          rawIntervalHours !== null && Number.isFinite(rawIntervalHours)
+            ? rawIntervalHours
+            : null;
+
+        const remainingHours =
+          dueAtHours === null || !hasValidCurrentHours
+            ? null
+            : Number((dueAtHours - rawCurrentHours).toFixed(2));
+
+        const validTargetDate =
+          parseValidDate(check.dueAtDate) || parseValidDate(check.dueDate);
+        const targetUtcMs = validTargetDate
+          ? Date.UTC(
+              validTargetDate.getUTCFullYear(),
+              validTargetDate.getUTCMonth(),
+              validTargetDate.getUTCDate()
+            )
+          : null;
+
+        const daysRemaining =
+          targetUtcMs !== null ? Math.round((targetUtcMs - todayUtcMs) / MS_PER_DAY) : null;
+
+        const urgencyTier = getUrgencyTier(check.status, daysRemaining, remainingHours);
+        const dateScore = daysRemaining !== null ? daysRemaining : Infinity;
+        const hourScore =
+          remainingHours !== null ? remainingHours / ASSUMED_DAILY_FH : Infinity;
+        const urgencyScore = Math.min(dateScore, hourScore);
+
+        return {
+          id: check.id,
+          aircraftId: check.aircraftId,
+          aircraft: check.aircraft,
+          checkType: check.checkType,
+          status: check.status,
+          intervalHours,
+          dueAtHours,
+          remainingHours,
+          dueAtCycles: check.dueAtCycles,
+          dueDate: validTargetDate ? validTargetDate.toISOString() : null,
+          daysRemaining,
+          estimatedDowntimeHours: check.estimatedDowntimeHours,
+          workOrderId: check.workOrderId,
+          workOrderNumber: check.workOrderNumber,
+          notes: check.notes,
+          completedAt: check.completedAt,
+          createdAt: check.createdAt,
+          _urgencyTier: urgencyTier,
+          _urgencyScore: urgencyScore
+        };
+      });
+
+      enriched.sort((a, b) => {
+        if (a._urgencyTier !== b._urgencyTier) {
+          return a._urgencyTier - b._urgencyTier;
+        }
+        if (a._urgencyScore !== b._urgencyScore) {
+          return a._urgencyScore - b._urgencyScore;
+        }
+        return new Date(b.createdAt) - new Date(a.createdAt);
+      });
+
+      const totalFilteredRecords = enriched.length;
+      const totalPages = Math.max(1, Math.ceil(totalFilteredRecords / pageSize));
+      const offset = (pageNum - 1) * pageSize;
+      const paginatedData = enriched.slice(offset, offset + pageSize).map((item) => {
+        const { _urgencyTier, _urgencyScore, ...publicItem } = item;
+        void _urgencyTier;
+        void _urgencyScore;
+        return publicItem;
+      });
+
+      return res.status(200).json({
+        status: 'SUCCESS',
+        message: 'Fleet maintenance schedule retrieved successfully.',
+        summary,
+        pagination: {
+          page: pageNum,
+          limit: pageSize,
+          totalFilteredRecords,
+          totalPages
+        },
+        data: paginatedData
+      });
+    } catch (error) {
+      console.error('[Fleet Service] Get maintenance schedule error:', error);
+      return res.status(500).json({
+        status: 'SERVER_ERROR',
+        message: 'Failed to retrieve fleet maintenance schedule.'
+      });
+    }
+  }
+);
+
 
 
 
