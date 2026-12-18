@@ -2,70 +2,128 @@
  * In-Memory Sliding Window Rate Limiter
  * Zero External Dependencies
  */
-const rateLimitMap = new Map();
+const MAX_STORE_SIZE = 10000;
+const MIN_CLEANUP_INTERVAL_MS = 60 * 1000;
+const MAX_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+
+function getClientIp(req) {
+  return req.ip || req.socket?.remoteAddress || 'unknown-ip';
+}
 
 /**
- * @param {number} windowMs - Time window in milliseconds (e.g. 60000 = 1 minute)
- * @param {number} maxAttempts - Max allowed requests per window
+ * @param {number} windowMs - Time window in milliseconds (positive integer)
+ * @param {number} maxAttempts - Max allowed requests per window (positive integer)
  * @param {string} message - Error message on limit exceed
  */
-const createRateLimiter = (windowMs = 60000, maxAttempts = 5, message = 'Too many attempts. Please try again after 1 minute.') => {
+const createRateLimiter = (
+  windowMs = 60000,
+  maxAttempts = 5,
+  message = 'Too many attempts. Please try again after 1 minute.'
+) => {
+  if (!Number.isInteger(windowMs) || windowMs <= 0) {
+    throw new TypeError('Rate limiter windowMs must be a positive integer.');
+  }
+  if (!Number.isInteger(maxAttempts) || maxAttempts <= 0) {
+    throw new TypeError('Rate limiter maxAttempts must be a positive integer.');
+  }
+  if (typeof message !== 'string' || !message.trim()) {
+    throw new TypeError('Rate limiter message must be a non-empty string.');
+  }
+
+  const store = new Map();
+
+  const pruneExpired = (now) => {
+    for (const [ip, timestamps] of store.entries()) {
+      const activeTimestamps = timestamps.filter((t) => now - t < windowMs);
+      if (activeTimestamps.length === 0) {
+        store.delete(ip);
+      } else if (activeTimestamps.length !== timestamps.length) {
+        store.set(ip, activeTimestamps);
+      }
+    }
+  };
+
+  const cleanupIntervalMs = Math.min(
+    Math.max(windowMs, MIN_CLEANUP_INTERVAL_MS),
+    MAX_CLEANUP_INTERVAL_MS
+  );
+
+  const cleanupTimer = setInterval(() => {
+    pruneExpired(Date.now());
+  }, cleanupIntervalMs);
+
+  if (typeof cleanupTimer.unref === 'function') {
+    cleanupTimer.unref();
+  }
+
   return (req, res, next) => {
-    // Get client IP address
-    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown-ip';
+    const clientIp = getClientIp(req);
     const currentTime = Date.now();
 
-    if (!rateLimitMap.has(clientIp)) {
-      rateLimitMap.set(clientIp, []);
-    }
-
-    // Filter out timestamps outside the current window
-    const requestTimestamps = rateLimitMap.get(clientIp).filter(
-      timestamp => currentTime - timestamp < windowMs
+    const existing = store.get(clientIp) || [];
+    const requestTimestamps = existing.filter(
+      (timestamp) => currentTime - timestamp < windowMs
     );
 
     if (requestTimestamps.length >= maxAttempts) {
+      const oldestTimestamp = requestTimestamps[0];
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((oldestTimestamp + windowMs - currentTime) / 1000)
+      );
+
+      res.set('Retry-After', String(retryAfterSeconds));
       return res.status(429).json({
         status: 'TOO_MANY_REQUESTS',
         error: message,
-        retryAfterSeconds: Math.ceil(windowMs / 1000)
+        retryAfterSeconds
       });
     }
 
-    // Record current attempt
-    requestTimestamps.push(currentTime);
-    rateLimitMap.set(clientIp, requestTimestamps);
+    if (!store.has(clientIp) && store.size >= MAX_STORE_SIZE) {
+      pruneExpired(currentTime);
+      if (store.size >= MAX_STORE_SIZE) {
+        const retryAfterSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+        res.set('Retry-After', String(retryAfterSeconds));
+        return res.status(429).json({
+          status: 'TOO_MANY_REQUESTS',
+          error: 'Service is experiencing high traffic. Please try again shortly.',
+          retryAfterSeconds
+        });
+      }
+    }
 
-    next();
+    requestTimestamps.push(currentTime);
+    store.set(clientIp, requestTimestamps);
+
+    return next();
   };
 };
 
 // Strict Limiter for Login (5 attempts per minute)
-const loginLimiter = createRateLimiter(60000, 5, 'Too many login attempts. Please wait 1 minute before trying again.');
+const loginLimiter = createRateLimiter(
+  60000,
+  5,
+  'Too many login attempts. Please wait 1 minute before trying again.'
+);
 
 // Moderate Limiter for Register (3 accounts per minute per IP)
-const registerLimiter = createRateLimiter(60000, 3, 'Too many registration requests. Please slow down.');
+const registerLimiter = createRateLimiter(
+  60000,
+  3,
+  'Too many registration requests. Please slow down.'
+);
 
-
-// ============================================================================
-//  AUTOMATIC MEMORY CLEANUP (Prevents Memory Leak)
-// Har 10 minute mein chalega aur inactive IPs ko Map se delete karega
-// ============================================================================
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, timestamps] of rateLimitMap.entries()) {
-    // Agar kisi IP ke saare timestamps 1 minute (60000ms) se puraane ho chuke hain:
-    const activeTimestamps = timestamps.filter(t => now - t < 60000);
-    
-    if (activeTimestamps.length === 0) {
-      rateLimitMap.delete(ip); // Memory se completely delete karo!
-    } else {
-      rateLimitMap.set(ip, activeTimestamps);
-    }
-  }
-}, 10 * 60 * 1000); // Har 10 minute mein ek baar safaai
+// Limiter for Token Refresh (20 requests per minute per IP)
+const refreshLimiter = createRateLimiter(
+  60000,
+  20,
+  'Too many token refresh requests. Please slow down.'
+);
 
 module.exports = {
+  createRateLimiter,
   loginLimiter,
-  registerLimiter
+  registerLimiter,
+  refreshLimiter
 };

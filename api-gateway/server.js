@@ -25,14 +25,33 @@ const { woProxy } = require("./src/proxy/woProxy");
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+/// ============================================================================
+// 1. GLOBAL CORS CONFIGURATION (Allowlist + Credentials Support)
 // ============================================================================
-// 1. GLOBAL CORS CONFIGURATION (Fix for Bug 2: Frontend Access)
-// ============================================================================
-app.use(cors({
-  origin: "*", // Allows React Vite (port 5173), Postman, and Mobile clients
-  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization"]
-}));
+const allowedOrigins = (
+  process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173"
+)
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Allow requests without Origin header (Postman, curl, server-to-server)
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      const corsError = new Error(`CORS policy blocked origin: ${origin}`);
+      corsError.statusCode = 403;
+      return callback(corsError);
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"]
+  })
+);
 
 // ============================================================================
 // 2. REVERSE PROXIES (MUST BE MOUNTED BEFORE express.json() to prevent request hanging!)
