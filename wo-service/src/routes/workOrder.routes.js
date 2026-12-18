@@ -45,6 +45,13 @@ router.get(
   assignmentController.getTechnicianWorkload
 );
 
+// DAY 30: Workload Board
+router.get(
+  '/technicians/workload-board',
+  requireRole(['ADMIN', 'MANAGER']),
+  assignmentController.getTechnicianWorkloadBoard
+);
+
 // DAY 31: Technician Personal Work Queue
 router.get(
   '/mine',
