@@ -16,6 +16,7 @@ const { createProxyMiddleware } = require("http-proxy-middleware");
 // Routes & Middlewares Imports
 const healthRoutes = require("./src/routes/health.routes");
 const authRoutes = require("./src/routes/auth.routes");
+const commandCenterRoutes = require("./src/routes/commandCenter.routes");
 const { validateRegister } = require("./src/middleware/validateRegister");
 const { verifyToken } = require("./src/middleware/authMiddleware");
 
@@ -168,7 +169,7 @@ app.use(express.json({limit: "10kb"}));
 // ============================================================================
 app.use("/", healthRoutes);
 app.use("/api/auth", authRoutes);
-
+app.use("/api/command-center", commandCenterRoutes);
 
 
 
