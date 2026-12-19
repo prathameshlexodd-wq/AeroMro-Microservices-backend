@@ -74,6 +74,8 @@ router.patch(
   taskController.toggleTask
 );
 
+router.get('/summary', requireAuth, workOrderController.getWorkOrderSummary);
+
 // DAY 32: Get Single Work Order Details (Dual Lookup by ID or WO Number)
 router.get(
   '/:id',
