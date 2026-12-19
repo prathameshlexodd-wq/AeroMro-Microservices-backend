@@ -786,6 +786,38 @@ async function getAllWorkOrders(query = {}) {
     }
   };
 }
+
+async function getWorkOrderSummary() {
+  const ACTIVE_STATUSES = ['ASSIGNED', 'IN_PROGRESS', 'QA_REVIEW'];
+
+  const [statusCounts, priorityCounts] = await Promise.all([
+    prisma.workOrder.groupBy({
+      by: ['status'],
+      _count: { status: true }
+    }),
+    prisma.workOrder.groupBy({
+      by: ['priority'],
+      where: { status: { in: ACTIVE_STATUSES } },
+      _count: { priority: true }
+    })
+  ]);
+
+  const pipeline = { ASSIGNED: 0, IN_PROGRESS: 0, QA_REVIEW: 0, COMPLETED: 0 };
+  for (const row of statusCounts) {
+    if (pipeline[row.status] !== undefined) {
+      pipeline[row.status] = Number(row._count?.status || 0);
+    }
+  }
+
+  const activePriority = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+  for (const row of priorityCounts) {
+    if (activePriority[row.priority] !== undefined) {
+      activePriority[row.priority] = Number(row._count?.priority || 0);
+    }
+  }
+
+  return { pipeline, activePriority };
+}
 module.exports = {
   // Sequence
   initWorkOrderSequence,
@@ -805,5 +837,5 @@ module.exports = {
   startWorkOrder,
   // Tasks
   toggleTask,
-
+  getWorkOrderSummary
 };

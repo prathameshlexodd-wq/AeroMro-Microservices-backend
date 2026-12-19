@@ -264,6 +264,23 @@ async function getAllWorkOrders(req, res) {
     });
   }
 }
+
+async function getWorkOrderSummary(req, res) {
+  try {
+    const summary = await workOrderService.getWorkOrderSummary();
+    return res.status(200).json({
+      status: 'SUCCESS',
+      message: 'Work order summary retrieved successfully',
+      data: summary
+    });
+  } catch (error) {
+    console.error('[WorkOrderController.getWorkOrderSummary] Error:', error.message);
+    return res.status(500).json({
+      status: 'INTERNAL_SERVER_ERROR',
+      error: 'Failed to retrieve work order summary'
+    });
+  }
+}
 module.exports = {
   getTemplatePreview,
   createWorkOrder,
@@ -271,5 +288,6 @@ module.exports = {
   getAllWorkOrders,
   getWorkOrderById,
   getMyWorkQueue,
-  startWorkOrder
+  startWorkOrder,
+  getWorkOrderSummary
 };
