@@ -1,7 +1,8 @@
 const {
   assignTechnician: assignTechnicianService,
   getTechnicianWorkloads: getTechnicianWorkloadsService,
-  autoAssignLeastLoadedTechnician: autoAssignService
+  autoAssignLeastLoadedTechnician: autoAssignService,
+  getTechnicianWorkloadBoard: getTechnicianWorkloadBoardService  
 } = require('../services/assignment.service');
 
 /**
@@ -99,8 +100,30 @@ async function autoAssignWorkOrder(req, res) {
   }
 }
 
+/**
+ * GET /api/work-orders/technicians/workload-board
+ * Detailed Technician Workload Dashboard
+ */
+async function getTechnicianWorkloadBoard(req, res) {
+  try {
+    const board = await getTechnicianWorkloadBoardService();
+    return res.status(200).json({
+      status: 'SUCCESS',
+      message: 'Technician workload board retrieved successfully',
+      data: board
+    });
+  } catch (error) {
+    console.error(' [AssignmentController.getTechnicianWorkloadBoard] Error:', error.message);
+    return res.status(500).json({
+      status: 'INTERNAL_SERVER_ERROR',
+      error: 'Failed to retrieve technician workload board'
+    });
+  }
+}
+
 module.exports = {
   assignTechnician,
   getTechnicianWorkload,
+  getTechnicianWorkloadBoard,
   autoAssignWorkOrder
 };

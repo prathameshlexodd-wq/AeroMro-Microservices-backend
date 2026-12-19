@@ -45,6 +45,13 @@ router.get(
   assignmentController.getTechnicianWorkload
 );
 
+// DAY 30: Workload Board
+router.get(
+  '/technicians/workload-board',
+  requireRole(['ADMIN', 'MANAGER']),
+  assignmentController.getTechnicianWorkloadBoard
+);
+
 // DAY 31: Technician Personal Work Queue
 router.get(
   '/mine',
@@ -66,6 +73,8 @@ router.patch(
   requireRole(['TECHNICIAN', 'ADMIN', 'MANAGER']),
   taskController.toggleTask
 );
+
+router.get('/summary', requireAuth, workOrderController.getWorkOrderSummary);
 
 // DAY 32: Get Single Work Order Details (Dual Lookup by ID or WO Number)
 router.get(
