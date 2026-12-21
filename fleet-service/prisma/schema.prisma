@@ -60,6 +60,8 @@ model Aircraft {
   activeMaintenanceWorkOrderId String?        @map("active_maintenance_work_order_id")
   activeMaintenanceWoNumber    String?        @map("active_maintenance_wo_number")
   retiredAt         DateTime?      @map("retired_at")
+  groundedReason    String?        @map("grounded_reason")
+  groundedAt        DateTime?      @map("grounded_at")
   icao24            String?
   registration      String?
   createdAt         DateTime       @default(now()) @map("created_at")

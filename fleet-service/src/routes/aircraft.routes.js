@@ -413,9 +413,37 @@ router.patch(
         });
       }
 
-        const updateData = {
+            const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+
+      if (requestedStatus === 'GROUNDED' && trimmedReason.length < 5) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          error: 'A grounding reason (minimum 5 characters) is required when setting status to GROUNDED.'
+        });
+      }
+
+      if (trimmedReason.length > 500) {
+        return res.status(400).json({
+          status: 'VALIDATION_ERROR',
+          error: 'Reason cannot exceed 500 characters.'
+        });
+      }
+
+      const updateData = {
         status: requestedStatus,
         ...(requestedStatus === 'RETIRED' ? { retiredAt: new Date() } : {}),
+        ...(requestedStatus === 'GROUNDED'
+          ? {
+              groundedReason: trimmedReason,
+              groundedAt: new Date()
+            }
+          : {}),
+        ...(aircraft.status === 'GROUNDED' && requestedStatus !== 'GROUNDED'
+          ? {
+              groundedReason: null,
+              groundedAt: null
+            }
+          : {}),
         ...(aircraft.status === 'IN_MAINTENANCE' && requestedStatus !== 'IN_MAINTENANCE'
           ? {
               activeMaintenanceWorkOrderId: null,
