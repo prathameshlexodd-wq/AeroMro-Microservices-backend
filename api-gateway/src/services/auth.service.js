@@ -233,6 +233,12 @@ async function refreshAccessToken({ refreshToken }) {
     token: newAccessToken,
     accessToken: newAccessToken,
     refreshToken: newRefreshToken,
+     user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role
+    },
     tokenType: 'Bearer',
     expiresIn: ACCESS_TOKEN_EXPIRES_IN
   };

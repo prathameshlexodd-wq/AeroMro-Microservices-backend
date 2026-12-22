@@ -215,8 +215,15 @@ router.patch(
 
         const now = new Date();
 
-        // 2. ALWAYS mark MaintenanceCheck(s) linked to this Work Order as COMPLETED
-        // (No 409 throw inside tx, so this never rolls back!)
+             // 2. Fetch & ALWAYS mark MaintenanceCheck(s) linked to this Work Order as COMPLETED
+        const checksToComplete = await tx.maintenanceCheck.findMany({
+          where: {
+            aircraftId: aircraft.id,
+            workOrderId: trimmedWoId,
+            status: { not: 'COMPLETED' }
+          }
+        });
+
         const completedChecksResult = await tx.maintenanceCheck.updateMany({
           where: {
             aircraftId: aircraft.id,
@@ -228,6 +235,80 @@ router.patch(
             completedAt: now
           }
         });
+
+        // 2B. Auto-schedule next recurring check (Hours + Cycles + Calendar Date)
+        const RECURRING_CYCLE_INTERVALS = {
+          A_CHECK: 250,
+          B_CHECK: 750,
+          C_CHECK: 2000,
+          D_CHECK: 12500,
+          ENGINE_INSPECTION: 1500,
+          COMPONENT_REPLACEMENT: 5000
+        };
+        const RECURRING_DAYS_INTERVALS = {
+          LINE: 1,
+          LINE_CHECK: 2
+        };
+
+        const rawCurrentHours = Number(aircraft.totalFlightHours);
+        const hasValidHours =
+          aircraft.totalFlightHours != null && Number.isFinite(rawCurrentHours);
+        const rawCurrentCycles = Number(aircraft.totalCycles);
+        const hasValidCycles =
+          aircraft.totalCycles != null && Number.isInteger(rawCurrentCycles);
+
+        if (!hasValidHours) {
+          console.warn(
+            `[Fleet Return-To-Service] Invalid totalFlightHours for ${aircraft.tailNumber}; skipping auto-reschedule.`
+          );
+        } else {
+          for (const check of checksToComplete) {
+            const intervalHrs =
+              check.intervalHours != null ? Number(check.intervalHours) : null;
+            const hasInterval =
+              intervalHrs !== null && Number.isFinite(intervalHrs) && intervalHrs > 0;
+            const cycleInterval = RECURRING_CYCLE_INTERVALS[check.checkType] || null;
+            const daysInterval = RECURRING_DAYS_INTERVALS[check.checkType] || null;
+
+            if (!hasInterval && !daysInterval) continue;
+
+            const existingOpen = await tx.maintenanceCheck.findFirst({
+              where: {
+                aircraftId: aircraft.id,
+                checkType: check.checkType,
+                status: { in: ['SCHEDULED', 'DUE', 'OVERDUE', 'IN_PROGRESS'] }
+              },
+              select: { id: true }
+            });
+
+            if (existingOpen) continue;
+
+            const nextDueHours = hasInterval
+              ? Number((rawCurrentHours + intervalHrs).toFixed(2))
+              : null;
+            const nextDueCycles =
+              cycleInterval && hasValidCycles ? rawCurrentCycles + cycleInterval : null;
+            const nextDueDate = daysInterval
+              ? new Date(now.getTime() + daysInterval * 24 * 60 * 60 * 1000)
+              : null;
+
+            await tx.maintenanceCheck.create({
+              data: {
+                aircraftId: aircraft.id,
+                checkType: check.checkType,
+                ...(hasInterval ? { intervalHours: intervalHrs } : {}),
+                ...(nextDueHours !== null ? { dueAtHours: nextDueHours } : {}),
+                ...(nextDueCycles !== null ? { dueAtCycles: nextDueCycles } : {}),
+                ...(nextDueDate ? { dueDate: nextDueDate, dueAtDate: nextDueDate } : {}),
+                status: 'SCHEDULED',
+                estimatedDowntimeHours: check.estimatedDowntimeHours,
+                notes: `Auto-scheduled next ${check.checkType}${
+                  nextDueHours !== null ? ` (${nextDueHours} FH)` : ''
+                }`
+              }
+            });
+          }
+        }
 
         // 3. Check lock ownership without blocking check completion
         const lockHeldByThisWo = aircraft.activeMaintenanceWorkOrderId === trimmedWoId;
