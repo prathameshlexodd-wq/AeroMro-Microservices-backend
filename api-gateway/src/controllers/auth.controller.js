@@ -1,5 +1,45 @@
 const authService = require('../services/auth.service');
 const prisma = require('../config/prisma');
+
+const REFRESH_COOKIE_NAME = 'aeromro_refresh_token';
+const REFRESH_COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function parseCookies(cookieHeader) {
+  const cookies = {};
+  if (!cookieHeader || typeof cookieHeader !== 'string') return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) cookies[key] = decodeURIComponent(val);
+  }
+  return cookies;
+}
+
+function setRefreshCookie(res, token) {
+  if (typeof token === 'string' && token.trim()) {
+    res.cookie(REFRESH_COOKIE_NAME, token.trim(), {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      path: '/api/auth',
+      maxAge: REFRESH_COOKIE_MAX_AGE_MS
+    });
+  }
+}
+
+function clearRefreshCookie(res) {
+  res.clearCookie(REFRESH_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/api/auth'
+  });
+}
+
+
+
 /**
  * ============================================================================
  * AeroMRO API Gateway - Auth Controller
@@ -72,10 +112,14 @@ async function login(req, res) {
 
     const result = await authService.loginUser({ email, password });
 
+   // refreshToken ab HttpOnly cookie me jayega, JSON body me nahi
+    setRefreshCookie(res, result.refreshToken);
+        const { refreshToken: _omitRefresh, ...safeResult } = result;
+
     return res.status(200).json({
       status: 'SUCCESS',
       message: 'Login successful.',
-      ...result
+      ...safeResult
     });
   } catch (error) {
     if (error.statusCode === 401) {
@@ -98,30 +142,33 @@ async function login(req, res) {
  */
 async function refreshToken(req, res) {
   try {
-    const { refreshToken } = req.body;
+    const cookies = parseCookies(req.headers.cookie);
+    const incomingRefreshToken = cookies[REFRESH_COOKIE_NAME] || req.body?.refreshToken;
 
-    if (!refreshToken) {
-      return res.status(400).json({
-        status: 'VALIDATION_ERROR',
-        message: 'refreshToken is required in request body.'
+    if (!incomingRefreshToken) {
+      return res.status(401).json({
+        status: 'UNAUTHORIZED',
+        message: 'Refresh token cookie is missing.'
       });
     }
 
-    const result = await authService.refreshAccessToken({ refreshToken });
+    const result = await authService.refreshAccessToken({ refreshToken: incomingRefreshToken });
+    setRefreshCookie(res, result.refreshToken);
 
+    const { refreshToken: _omitRefresh, ...safeResult } = result;
     return res.status(200).json({
       status: 'SUCCESS',
       message: 'Access token refreshed successfully.',
-      ...result
+      ...safeResult
     });
   } catch (error) {
     if (error.statusCode === 401) {
+      clearRefreshCookie(res);
       return res.status(401).json({
         status: 'UNAUTHORIZED',
         message: error.message
       });
     }
-
     console.error('[Auth Controller - Refresh Error]:', error);
     return res.status(error.statusCode || 500).json({
       status: 'ERROR',
@@ -130,34 +177,31 @@ async function refreshToken(req, res) {
   }
 }
 
-
 /**
  * POST /api/auth/logout
  */
 async function logout(req, res) {
   try {
-    const refreshToken = req.body?.refreshToken;
-    const result = await authService.logoutUser({ refreshToken });
-
+    const cookies = parseCookies(req.headers.cookie);
+    const incomingRefreshToken = cookies[REFRESH_COOKIE_NAME] || req.body?.refreshToken;
+    let result = {};
+    if (incomingRefreshToken) {
+      result = await authService.logoutUser({ refreshToken: incomingRefreshToken });
+    }
+    clearRefreshCookie(res);
     return res.status(200).json({
       status: 'SUCCESS',
       message: 'Logged out successfully.',
       ...result
     });
   } catch (error) {
+    clearRefreshCookie(res);
     if (error.statusCode === 400) {
-      return res.status(400).json({
-        status: 'VALIDATION_ERROR',
-        message: error.message
-      });
+      return res.status(400).json({ status: 'VALIDATION_ERROR', message: error.message });
     }
     if (error.statusCode === 401) {
-      return res.status(401).json({
-        status: 'UNAUTHORIZED',
-        message: error.message
-      });
+      return res.status(401).json({ status: 'UNAUTHORIZED', message: error.message });
     }
-
     console.error('[Auth Controller - Logout Error]:', error);
     return res.status(error.statusCode || 500).json({
       status: 'ERROR',
@@ -165,6 +209,8 @@ async function logout(req, res) {
     });
   }
 }
+
+  
 
 
 // Inter-service User Lookup by ID

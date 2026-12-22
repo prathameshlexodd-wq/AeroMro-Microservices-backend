@@ -14,6 +14,11 @@ const {
   getAircraftHealthBreakdown
 } = require('../services/aircraftHealth.service');
 
+// const {
+//   updateAircraftMaintenanceDueStatus,
+//   triggerAutoWorkOrdersForDueChecks
+// } = require('../services/maintenanceDueEngine.service');
+
 const router = express.Router();
 
 const ALLOWED_STATUSES = [
@@ -493,413 +498,431 @@ router.patch(
   }
 );
 
-// ============================================================================
-// 5. GET FLIGHT HISTORY FOR A SPECIFIC AIRCRAFT
-// Supports: Search, Filtering and Pagination
-// Route: GET /api/fleet/aircraft/:id/flight-logs
-// ============================================================================
-router.get('/:id/flight-logs', requireAuth, async (req, res) => {
-  try {
-    const { id } = req.params;
+// // ============================================================================
+// // 5. GET FLIGHT HISTORY FOR A SPECIFIC AIRCRAFT
+// // Supports: Search, Filtering and Pagination
+// // Route: GET /api/fleet/aircraft/:id/flight-logs
+// // ============================================================================
+// router.get('/:id/flight-logs', requireAuth, async (req, res) => {
+//   try {
+//     const { id } = req.params;
 
-    const {
-      page = '1',
-      limit = '10',
-      flightNumber,
-      route,
-      origin,
-      destination,
-      source,
-      startDate,
-      endDate
-    } = req.query;
+//     const {
+//       page = '1',
+//       limit = '10',
+//       flightNumber,
+//       route,
+//       origin,
+//       destination,
+//       source,
+//       startDate,
+//       endDate
+//     } = req.query;
 
-    // Step 1: Validate aircraft ID
-    if (!id || !id.trim()) {
-      return res.status(400).json({
-        status: 'VALIDATION_ERROR',
-        message: 'Aircraft ID is required in URL.'
-      });
-    }
+//     // Step 1: Validate aircraft ID
+//     if (!id || !id.trim()) {
+//       return res.status(400).json({
+//         status: 'VALIDATION_ERROR',
+//         message: 'Aircraft ID is required in URL.'
+//       });
+//     }
 
-    // Step 2: Validate pagination parameters
-    const pageNumber = Number(page);
-    const pageSize = Number(limit);
+//     // Step 2: Validate pagination parameters
+//     const pageNumber = Number(page);
+//     const pageSize = Number(limit);
 
-    if (
-      typeof page !== 'string' ||
-      typeof limit !== 'string' ||
-      !Number.isInteger(pageNumber) ||
-      pageNumber < 1 ||
-      !Number.isInteger(pageSize) ||
-      pageSize < 1 ||
-      pageSize > 100
-    ) {
-      return res.status(400).json({
-        status: 'VALIDATION_ERROR',
-        message: 'page must be a positive integer and limit must be between 1 and 100.'
-      });
-    }
+//     if (
+//       typeof page !== 'string' ||
+//       typeof limit !== 'string' ||
+//       !Number.isInteger(pageNumber) ||
+//       pageNumber < 1 ||
+//       !Number.isInteger(pageSize) ||
+//       pageSize < 1 ||
+//       pageSize > 100
+//     ) {
+//       return res.status(400).json({
+//         status: 'VALIDATION_ERROR',
+//         message: 'page must be a positive integer and limit must be between 1 and 100.'
+//       });
+//     }
 
-    // Step 3: Validate source
-    if (
-      source !== undefined &&
-      (
-        typeof source !== 'string' ||
-        !['MANUAL', 'TRACKING'].includes(source.trim().toUpperCase())
-      )
-    ) {
-      return res.status(400).json({
-        status: 'VALIDATION_ERROR',
-        message: 'source must be either MANUAL or TRACKING.'
-      });
-    }
+//     // Step 3: Validate source
+//     if (
+//       source !== undefined &&
+//       (
+//         typeof source !== 'string' ||
+//         !['MANUAL', 'TRACKING'].includes(source.trim().toUpperCase())
+//       )
+//     ) {
+//       return res.status(400).json({
+//         status: 'VALIDATION_ERROR',
+//         message: 'source must be either MANUAL or TRACKING.'
+//       });
+//     }
 
-    // Step 4: Validate date format (YYYY-MM-DD)
-    const isValidDate = (value) => {
-      if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-        return false;
-      }
+//     // Step 4: Validate date format (YYYY-MM-DD)
+//     const isValidDate = (value) => {
+//       if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+//         return false;
+//       }
 
-      const date = new Date(`${value}T00:00:00.000Z`);
+//       const date = new Date(`${value}T00:00:00.000Z`);
 
-      return (
-        !Number.isNaN(date.getTime()) &&
-        date.toISOString().slice(0, 10) === value
-      );
-    };
+//       return (
+//         !Number.isNaN(date.getTime()) &&
+//         date.toISOString().slice(0, 10) === value
+//       );
+//     };
 
-    if (
-      (startDate !== undefined && !isValidDate(startDate)) ||
-      (endDate !== undefined && !isValidDate(endDate))
-    ) {
-      return res.status(400).json({
-        status: 'VALIDATION_ERROR',
-        message: 'startDate and endDate must use a valid YYYY-MM-DD date format.'
-      });
-    }
+//     if (
+//       (startDate !== undefined && !isValidDate(startDate)) ||
+//       (endDate !== undefined && !isValidDate(endDate))
+//     ) {
+//       return res.status(400).json({
+//         status: 'VALIDATION_ERROR',
+//         message: 'startDate and endDate must use a valid YYYY-MM-DD date format.'
+//       });
+//     }
 
-    if (
-      startDate !== undefined &&
-      endDate !== undefined &&
-      startDate > endDate
-    ) {
-      return res.status(400).json({
-        status: 'VALIDATION_ERROR',
-        message: 'startDate cannot be later than endDate.'
-      });
-    }
-    // Step 5: Check whether the aircraft exists (supports UUID or Tail Number)
-    const normalizedIdentifier = id.trim();
-    const aircraft = await prisma.aircraft.findFirst({
-      where: {
-        OR: [
-          { id: normalizedIdentifier },
-          { tailNumber: normalizedIdentifier.toUpperCase() }
-        ]
-      },
-      select: {
-        id: true,
-        tailNumber: true
-      }
-    });
+//     if (
+//       startDate !== undefined &&
+//       endDate !== undefined &&
+//       startDate > endDate
+//     ) {
+//       return res.status(400).json({
+//         status: 'VALIDATION_ERROR',
+//         message: 'startDate cannot be later than endDate.'
+//       });
+//     }
+//     // Step 5: Check whether the aircraft exists (supports UUID or Tail Number)
+//     const normalizedIdentifier = id.trim();
+//     const aircraft = await prisma.aircraft.findFirst({
+//       where: {
+//         OR: [
+//           { id: normalizedIdentifier },
+//           { tailNumber: normalizedIdentifier.toUpperCase() }
+//         ]
+//       },
+//       select: {
+//         id: true,
+//         tailNumber: true
+//       }
+//     });
 
-    if (!aircraft) {
-      return res.status(404).json({
-        status: 'NOT_FOUND',
-        message: 'Aircraft not found.'
-      });
-    }
+//     if (!aircraft) {
+//       return res.status(404).json({
+//         status: 'NOT_FOUND',
+//         message: 'Aircraft not found.'
+//       });
+//     }
 
-    // Step 6: Build dynamic Prisma filter
-    const where = {
-      aircraftId: aircraft.id
-    };
+//     // Step 6: Build dynamic Prisma filter
+//     const where = {
+//       aircraftId: aircraft.id
+//     };
 
-    if (flightNumber && typeof flightNumber === 'string' && flightNumber.trim()) {
-      where.flightNumber = {
-        contains: flightNumber.trim(),
-        mode: 'insensitive'
-      };
-    }
+//     if (flightNumber && typeof flightNumber === 'string' && flightNumber.trim()) {
+//       where.flightNumber = {
+//         contains: flightNumber.trim(),
+//         mode: 'insensitive'
+//       };
+//     }
 
-    if (route && typeof route === 'string' && route.trim()) {
-      where.route = {
-        contains: route.trim(),
-        mode: 'insensitive'
-      };
-    }
+//     if (route && typeof route === 'string' && route.trim()) {
+//       where.route = {
+//         contains: route.trim(),
+//         mode: 'insensitive'
+//       };
+//     }
 
-    if (origin && typeof origin === 'string' && origin.trim()) {
-      where.origin = {
-        equals: origin.trim(),
-        mode: 'insensitive'
-      };
-    }
+//     if (origin && typeof origin === 'string' && origin.trim()) {
+//       where.origin = {
+//         equals: origin.trim(),
+//         mode: 'insensitive'
+//       };
+//     }
 
-    if (destination && typeof destination === 'string' && destination.trim()) {
-      where.destination = {
-        equals: destination.trim(),
-        mode: 'insensitive'
-      };
-    }
+//     if (destination && typeof destination === 'string' && destination.trim()) {
+//       where.destination = {
+//         equals: destination.trim(),
+//         mode: 'insensitive'
+//       };
+//     }
 
-    if (source) {
-      where.source = source.trim().toUpperCase();
-    }
+//     if (source) {
+//       where.source = source.trim().toUpperCase();
+//     }
 
-    // Step 7: Build flight date range filter
-    if (startDate || endDate) {
-      where.flightDate = {};
+//     // Step 7: Build flight date range filter
+//     if (startDate || endDate) {
+//       where.flightDate = {};
 
-      if (startDate) {
-        where.flightDate.gte = new Date(`${startDate}T00:00:00.000Z`);
-      }
+//       if (startDate) {
+//         where.flightDate.gte = new Date(`${startDate}T00:00:00.000Z`);
+//       }
 
-      if (endDate) {
-        const endExclusive = new Date(`${endDate}T00:00:00.000Z`);
-        endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
+//       if (endDate) {
+//         const endExclusive = new Date(`${endDate}T00:00:00.000Z`);
+//         endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
 
-        where.flightDate.lt = endExclusive;
-      }
-    }
+//         where.flightDate.lt = endExclusive;
+//       }
+//     }
 
-    // Step 8: Calculate pagination offset
-    const skip = (pageNumber - 1) * pageSize;
+//     // Step 8: Calculate pagination offset
+//     const skip = (pageNumber - 1) * pageSize;
 
-    // Step 9: Retrieve filtered flight logs and total count
-    const [flightLogs, totalRecords] = await Promise.all([
-      prisma.flightLog.findMany({
-        where,
-        skip,
-        take: pageSize,
-        orderBy: [
-          { flightDate: 'desc' },
-          { createdAt: 'desc' },
-          { id: 'desc' }
-        ]
-      }),
+//     // Step 9: Retrieve filtered flight logs and total count
+//     const [flightLogs, totalRecords] = await Promise.all([
+//       prisma.flightLog.findMany({
+//         where,
+//         skip,
+//         take: pageSize,
+//         orderBy: [
+//           { flightDate: 'desc' },
+//           { createdAt: 'desc' },
+//           { id: 'desc' }
+//         ]
+//       }),
 
-      prisma.flightLog.count({
-        where
-      })
-    ]);
+//       prisma.flightLog.count({
+//         where
+//       })
+//     ]);
 
-    // Step 10: Return filtered and paginated results
-    return res.status(200).json({
-      status: 'SUCCESS',
-      message: `Flight history retrieved successfully for ${aircraft.tailNumber}.`,
-      data: {
-        aircraft: {
-          id: aircraft.id,
-          tailNumber: aircraft.tailNumber
-        },
-        flightLogs
-      },
-      filters: {
-        flightNumber: flightNumber || null,
-        route: route || null,
-        origin: origin || null,
-        destination: destination || null,
-        source: source ? source.trim().toUpperCase() : null,
-        startDate: startDate || null,
-        endDate: endDate || null
-      },
-      pagination: {
-        page: pageNumber,
-        limit: pageSize,
-        totalRecords,
-        totalPages: Math.ceil(totalRecords / pageSize)
-      }
-    });
+//     // Step 10: Return filtered and paginated results
+//     return res.status(200).json({
+//       status: 'SUCCESS',
+//       message: `Flight history retrieved successfully for ${aircraft.tailNumber}.`,
+//       data: {
+//         aircraft: {
+//           id: aircraft.id,
+//           tailNumber: aircraft.tailNumber
+//         },
+//         flightLogs
+//       },
+//       filters: {
+//         flightNumber: flightNumber || null,
+//         route: route || null,
+//         origin: origin || null,
+//         destination: destination || null,
+//         source: source ? source.trim().toUpperCase() : null,
+//         startDate: startDate || null,
+//         endDate: endDate || null
+//       },
+//       pagination: {
+//         page: pageNumber,
+//         limit: pageSize,
+//         totalRecords,
+//         totalPages: Math.ceil(totalRecords / pageSize)
+//       }
+//     });
 
-  } catch (error) {
-    console.error('Flight history retrieval failed:', error);
+//   } catch (error) {
+//     console.error('Flight history retrieval failed:', error);
 
-    return res.status(500).json({
-      status: 'ERROR',
-      message: 'Unable to retrieve flight history at this time.'
-    });
-  }
-});
+//     return res.status(500).json({
+//       status: 'ERROR',
+//       message: 'Unable to retrieve flight history at this time.'
+//     });
+//   }
+// });
 
-// ============================================================================
-// 6. RECORD FLIGHT LOG FOR AIRCRAFT
-// Route: POST /api/fleet/aircraft/:id/flight-logs
-// ============================================================================
-router.post(
-  '/:id/flight-logs',
-  requireAuth,
-  requireRole(['ADMIN', 'MANAGER', 'TECHNICIAN']),
-  async (req, res) => {
-    try {
-      const { id } = req.params;
-      const {
-        flightNumber,
-        route,
-        origin,
-        destination,
-        flightHours,
-        cycles = 1,
-        flightDate,
-        departedAt,
-        arrivedAt,
-        source
-      } = req.body;
+// // ============================================================================
+// // 6. RECORD FLIGHT LOG FOR AIRCRAFT
+// // Route: POST /api/fleet/aircraft/:id/flight-logs
+// // ============================================================================
+// router.post(
+//   '/:id/flight-logs',
+//   requireAuth,
+//   requireRole(['ADMIN', 'MANAGER', 'TECHNICIAN']),
+//   async (req, res) => {
+//     try {
+//       const { id } = req.params;
+//       const {
+//         flightNumber,
+//         route,
+//         origin,
+//         destination,
+//         flightHours,
+//         cycles = 1,
+//         flightDate,
+//         departedAt,
+//         arrivedAt,
+//         source
+//       } = req.body;
 
-      if (typeof route !== 'string' || !route.trim()) {
-        return res.status(400).json({
-          status: 'VALIDATION_ERROR',
-          message: 'route must be a non-empty string.'
-        });
-      }
+//       if (typeof route !== 'string' || !route.trim()) {
+//         return res.status(400).json({
+//           status: 'VALIDATION_ERROR',
+//           message: 'route must be a non-empty string.'
+//         });
+//       }
 
-      if (
-        typeof flightHours !== 'number' ||
-        !Number.isFinite(flightHours) ||
-        flightHours <= 0 ||
-        flightHours >= 1000
-      ) {
-        return res.status(400).json({
-          status: 'VALIDATION_ERROR',
-          message: 'flightHours must be a positive number below 1000.'
-        });
-      }
+//       if (
+//         typeof flightHours !== 'number' ||
+//         !Number.isFinite(flightHours) ||
+//         flightHours <= 0 ||
+//         flightHours >= 1000
+//       ) {
+//         return res.status(400).json({
+//           status: 'VALIDATION_ERROR',
+//           message: 'flightHours must be a positive number below 1000.'
+//         });
+//       }
 
-      if (!Number.isInteger(cycles) || cycles < 0) {
-        return res.status(400).json({
-          status: 'VALIDATION_ERROR',
-          message: 'cycles must be a non-negative integer.'
-        });
-      }
+//       if (!Number.isInteger(cycles) || cycles < 0) {
+//         return res.status(400).json({
+//           status: 'VALIDATION_ERROR',
+//           message: 'cycles must be a non-negative integer.'
+//         });
+//       }
 
-      const parsedFlightDate = new Date(flightDate);
+//       const parsedFlightDate = new Date(flightDate);
 
-      if (
-        typeof flightDate !== 'string' ||
-        !flightDate.trim() ||
-        Number.isNaN(parsedFlightDate.getTime())
-      ) {
-        return res.status(400).json({
-          status: 'VALIDATION_ERROR',
-          message: 'flightDate must be a valid date string.'
-        });
-      }
+//       if (
+//         typeof flightDate !== 'string' ||
+//         !flightDate.trim() ||
+//         Number.isNaN(parsedFlightDate.getTime())
+//       ) {
+//         return res.status(400).json({
+//           status: 'VALIDATION_ERROR',
+//           message: 'flightDate must be a valid date string.'
+//         });
+//       }
 
-      let parsedDepartedAt;
-      if (departedAt !== undefined && departedAt !== null) {
-        parsedDepartedAt = new Date(departedAt);
-        if (
-          typeof departedAt !== 'string' ||
-          !departedAt.trim() ||
-          Number.isNaN(parsedDepartedAt.getTime())
-        ) {
-          return res.status(400).json({
-            status: 'VALIDATION_ERROR',
-            message: 'departedAt must be a valid date string.'
-          });
-        }
-      }
+//       let parsedDepartedAt;
+//       if (departedAt !== undefined && departedAt !== null) {
+//         parsedDepartedAt = new Date(departedAt);
+//         if (
+//           typeof departedAt !== 'string' ||
+//           !departedAt.trim() ||
+//           Number.isNaN(parsedDepartedAt.getTime())
+//         ) {
+//           return res.status(400).json({
+//             status: 'VALIDATION_ERROR',
+//             message: 'departedAt must be a valid date string.'
+//           });
+//         }
+//       }
 
-      let parsedArrivedAt;
+//       let parsedArrivedAt;
 
-      if (arrivedAt !== undefined && arrivedAt !== null) {
-        parsedArrivedAt = new Date(arrivedAt);
+//       if (arrivedAt !== undefined && arrivedAt !== null) {
+//         parsedArrivedAt = new Date(arrivedAt);
 
-        if (
-          typeof arrivedAt !== 'string' ||
-          !arrivedAt.trim() ||
-          Number.isNaN(parsedArrivedAt.getTime())
-        ) {
-          return res.status(400).json({
-            status: 'VALIDATION_ERROR',
-            message: 'arrivedAt must be a valid date string.'
-          });
-        }
-      }
+//         if (
+//           typeof arrivedAt !== 'string' ||
+//           !arrivedAt.trim() ||
+//           Number.isNaN(parsedArrivedAt.getTime())
+//         ) {
+//           return res.status(400).json({
+//             status: 'VALIDATION_ERROR',
+//             message: 'arrivedAt must be a valid date string.'
+//           });
+//         }
+//       }
 
-      const allowedSources = ['MANUAL', 'ACARS', 'IMPORT'];
-      if (source !== undefined && !allowedSources.includes(source)) {
-        return res.status(400).json({
-          status: 'VALIDATION_ERROR',
-          message: `source must be one of: ${allowedSources.join(', ')}.`
-        });
-      }
+//       const allowedSources = ['MANUAL', 'ACARS', 'IMPORT'];
+//       if (source !== undefined && !allowedSources.includes(source)) {
+//         return res.status(400).json({
+//           status: 'VALIDATION_ERROR',
+//           message: `source must be one of: ${allowedSources.join(', ')}.`
+//         });
+//       }
 
-      for (const [field, value] of Object.entries({ flightNumber, origin, destination })) {
-        if (value !== undefined && value !== null && (typeof value !== 'string' || !value.trim())) {
-          return res.status(400).json({
-            status: 'VALIDATION_ERROR',
-            message: `${field} must be a non-empty string when provided.`
-          });
-        }
-      }
+//       for (const [field, value] of Object.entries({ flightNumber, origin, destination })) {
+//         if (value !== undefined && value !== null && (typeof value !== 'string' || !value.trim())) {
+//           return res.status(400).json({
+//             status: 'VALIDATION_ERROR',
+//             message: `${field} must be a non-empty string when provided.`
+//           });
+//         }
+//       }
 
-      const aircraft = await prisma.aircraft.findUnique({
-        where: { id },
-        select: { id: true, tailNumber: true }
-      });
+//       const aircraft = await prisma.aircraft.findUnique({
+//         where: { id },
+//         select: { id: true, tailNumber: true }
+//       });
 
-      if (!aircraft) {
-        return res.status(404).json({
-          status: 'NOT_FOUND',
-          message: 'Aircraft not found.'
-        });
-      }
+//       if (!aircraft) {
+//         return res.status(404).json({
+//           status: 'NOT_FOUND',
+//           message: 'Aircraft not found.'
+//         });
+//       }
 
-      const result = await prisma.$transaction(async (tx) => {
-        const flightLog = await tx.flightLog.create({
-          data: {
-            aircraftId: aircraft.id,
-            route: route.trim(),
-            flightHours,
-            cycles,
-            flightDate: parsedFlightDate,
-            ...(flightNumber !== undefined && { flightNumber: flightNumber.trim() }),
-            ...(origin !== undefined && { origin: origin.trim() }),
-            ...(destination !== undefined && { destination: destination.trim() }),
-            ...(parsedDepartedAt && { departedAt: parsedDepartedAt }),
-            ...(parsedArrivedAt && { arrivedAt: parsedArrivedAt }),
-            ...(source !== undefined && { source })
-          }
-        });
+//       const result = await prisma.$transaction(async (tx) => {
+//         const flightLog = await tx.flightLog.create({
+//           data: {
+//             aircraftId: aircraft.id,
+//             route: route.trim(),
+//             flightHours,
+//             cycles,
+//             flightDate: parsedFlightDate,
+//             ...(flightNumber !== undefined && { flightNumber: flightNumber.trim() }),
+//             ...(origin !== undefined && { origin: origin.trim() }),
+//             ...(destination !== undefined && { destination: destination.trim() }),
+//             ...(parsedDepartedAt && { departedAt: parsedDepartedAt }),
+//             ...(parsedArrivedAt && { arrivedAt: parsedArrivedAt }),
+//             ...(source !== undefined && { source })
+//           }
+//         });
 
-        await tx.aircraft.update({
-          where: { id: aircraft.id },
-          data: {
-            totalFlightHours: { increment: flightHours },
-            totalCycles: { increment: cycles }
-          }
-        });
+//         await tx.aircraft.update({
+//           where: { id: aircraft.id },
+//           data: {
+//             totalFlightHours: { increment: flightHours },
+//             totalCycles: { increment: cycles }
+//           }
+//         });
 
-        const health = await recalculateAircraftHealth(aircraft.id, tx);
+//                 const maintenanceDueResult = await updateAircraftMaintenanceDueStatus(
+//           aircraft.id,
+//           tx
+//         );
 
-        return {
-          flightLog,
-          aircraft: {
-            id: health.id,
-            tailNumber: health.tailNumber,
-            status: health.status,
-            healthScore: health.healthScore,
-            overdueCheckCount: health.overdueCheckCount
-          }
-        };
-      });
+//         const health = await recalculateAircraftHealth(aircraft.id, tx);
 
-      return res.status(201).json({
-        status: 'SUCCESS',
-        message: 'Flight log recorded successfully.',
-        data: result
-      });
-    } catch (error) {
-      console.error('Flight log creation failed:', error);
-      return res.status(500).json({
-        status: 'ERROR',
-        message: 'Unable to record flight log at this time.'
-      });
-    }
-  }
-);
+//         return {
+//           flightLog,
+//           aircraft: {
+//             id: health.id,
+//             tailNumber: health.tailNumber,
+//             status: health.status,
+//             healthScore: health.healthScore,
+//             overdueCheckCount: health.overdueCheckCount
+//           },
+//           maintenanceAlerts: {
+//             evaluated: true,
+//             checksUpdatedCount: maintenanceDueResult.updatedChecksCount,
+//             triggeredChecks: maintenanceDueResult.transitions
+//           }
+//         };
+//       });
+
+//       let autoWorkOrders = [];
+//       if (result?.aircraft?.id) {
+//         autoWorkOrders = await triggerAutoWorkOrdersForDueChecks(result.aircraft.id);
+//       }
+
+//       return res.status(201).json({
+//         status: 'SUCCESS',
+//         message: 'Flight log recorded and maintenance thresholds evaluated successfully.',
+//         data: {
+//           ...result,
+//           autoWorkOrders
+//         }
+//       });
+//     } catch (error) {
+//       console.error('Flight log creation failed:', error);
+//       return res.status(500).json({
+//         status: 'ERROR',
+//         message: 'Unable to record flight log at this time.'
+//       });
+//     }
+//   }
+// );
 
 
 // ============================================================================

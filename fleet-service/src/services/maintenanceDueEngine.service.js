@@ -16,6 +16,7 @@ const { recalculateAircraftHealth } = require('./aircraftHealth.service');
 // Grace period: 50 Flight Hours or 7 Calendar Days before marked as critical OVERDUE
 const OVERDUE_HOURS_THRESHOLD = -50; // 50 hours beyond due
 const OVERDUE_DAYS_THRESHOLD = 7 * 24 * 60 * 60 * 1000; // 7 days in ms
+const OVERDUE_CYCLES_THRESHOLD = -25; // 25 cycles beyond due
 
 /**
  * Evaluate and update maintenance check statuses for a single aircraft
@@ -47,6 +48,7 @@ async function updateAircraftMaintenanceDueStatus(identifier, db = prisma) {
   }
 
   const currentHours = Number(aircraft.totalFlightHours || 0);
+    const currentCycles = Number(aircraft.totalCycles || 0);
   const now = new Date();
   const statusUpdates = [];
 
@@ -83,6 +85,22 @@ async function updateAircraftMaintenanceDueStatus(identifier, db = prisma) {
         if (newStatus !== 'OVERDUE') {
           newStatus = 'DUE';
           reason = `Calendar maintenance due date reached.`;
+        }
+      }
+    }
+
+        // C. Check by Flight Cycles
+    if (check.dueAtCycles !== null && check.dueAtCycles !== undefined) {
+      const dueCycles = Number(check.dueAtCycles);
+      if (Number.isFinite(dueCycles)) {
+        const remainingCycles = dueCycles - currentCycles;
+
+        if (remainingCycles < OVERDUE_CYCLES_THRESHOLD) {
+          newStatus = 'OVERDUE';
+          reason = `Flight cycles exceeded due threshold by ${Math.abs(remainingCycles)} cycles.`;
+        } else if (remainingCycles <= 0 && newStatus !== 'OVERDUE') {
+          newStatus = oldStatus === 'OVERDUE' ? 'OVERDUE' : 'DUE';
+          reason = `Flight cycles threshold reached (${dueCycles} cycles target, current: ${currentCycles}).`;
         }
       }
     }
@@ -132,9 +150,16 @@ async function syncAllFleetDueStatuses(db = prisma) {
     select: { id: true, tailNumber: true }
   });
 
-  const results = [];
+   const results = [];
   for (const plane of activePlanes) {
     const res = await updateAircraftMaintenanceDueStatus(plane.id, db);
+    if (res.updatedChecksCount > 0) {
+      try {
+        await triggerAutoWorkOrdersForDueChecks(plane.id, db);
+      } catch (err) {
+        console.warn(`[DueSync] Auto-WO trigger warning for ${plane.tailNumber}:`, err.message);
+      }
+    }
     results.push(res);
   }
 

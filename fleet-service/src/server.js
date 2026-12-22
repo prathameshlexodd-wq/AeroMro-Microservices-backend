@@ -9,6 +9,7 @@ const maintenanceRoutes = require('./routes/maintenance.routes');
 const flightsRoutes = require('./routes/flights.routes');
 const dashboardRoutes = require('./routes/dashboard.routes');
 const internalRoutes = require('./routes/internal.routes');
+const { syncAllFleetDueStatuses } = require('./services/maintenanceDueEngine.service');
 
 // Day 8: Downstream authentication middleware
 const {
@@ -21,7 +22,7 @@ const app = express();
 const PORT = process.env.PORT || 5001;
 
 // Middlewares
-app.use(cors());
+//app.use(cors());
 app.use(express.json());
 app.use(morgan('dev'));
 app.use(authContext);
@@ -132,8 +133,30 @@ app.use((err, req, res, next) => {
 
 // Start server only when this file is executed directly.
 if (require.main === module) {
+  const DUE_SYNC_INTERVAL_MS = Number(process.env.DUE_SYNC_INTERVAL_MS) || 60 * 60 * 1000;
+  let isDueSyncRunning = false;
+
+  const runScheduledDueSync = async () => {
+    if (isDueSyncRunning) return;
+    isDueSyncRunning = true;
+    try {
+      const summary = await syncAllFleetDueStatuses();
+      if (summary.totalChecksUpdated > 0) {
+        console.log(
+          `[Fleet Due Cron] Scanned ${summary.totalAircraftScanned} aircraft, updated ${summary.totalChecksUpdated} checks.`
+        );
+      }
+    } catch (err) {
+      console.error('[Fleet Due Cron] Scheduled sync failed:', err.message);
+    } finally {
+      isDueSyncRunning = false;
+    }
+  };
+
   app.listen(PORT, () => {
     console.log(`Fleet Service running on http://localhost:${PORT}`);
+    setTimeout(runScheduledDueSync, 10000).unref();
+    setInterval(runScheduledDueSync, DUE_SYNC_INTERVAL_MS).unref();
   });
 }
 
