@@ -1,7 +1,7 @@
 const FLEET_SERVICE_URL = process.env.FLEET_SERVICE_URL || 'http://localhost:5001';
 const WO_SERVICE_URL =
   process.env.WORK_ORDERS_SERVICE_URL || process.env.WO_SERVICE_URL || 'http://localhost:5002';
-const REQUEST_TIMEOUT_MS = 5000;
+const REQUEST_TIMEOUT_MS = 30000;
 const PAGE_LIMIT = 100;
 const MAX_PAGINATION_PAGES = 20;
 
