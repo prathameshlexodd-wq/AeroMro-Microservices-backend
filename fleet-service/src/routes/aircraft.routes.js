@@ -287,28 +287,103 @@ router.post(
       ? customHealthScore
       : calculateHealthScore(initialStatus, 0);
 
-      // 6. Database Insertion
-      const aircraft = await prisma.aircraft.create({
-        data: {
-          tailNumber: normalizedTailNumber,
-          model: trimmedModel,
-          manufacturer: trimmedManufacturer,
-          serialNumber: normalizedSerialNumber,
-          baseAirport: normalizedBaseAirport,
-          status: initialStatus,
-          healthScore: initialHealthScore,
-          engineType: normalizedEngineType,
-          yearManufactured: normalizedYear,
-          icao24: normalizedIcao24,
-          registration: normalizedRegistration,
-          ...(normalizedFlightHours !== undefined && { totalFlightHours: normalizedFlightHours }),
-          ...(normalizedCycles !== undefined && { totalCycles: normalizedCycles })
-        }
+            // 6. Database Insertion + Auto-Schedule Standard Maintenance Program
+      const baseHours = normalizedFlightHours ?? 0;
+      const baseCycles = normalizedCycles ?? 0;
+      const now = new Date();
+      const addDays = (days) => new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+      const nextMilestone = (interval) =>
+        Math.ceil((baseHours + 1) / interval) * interval;
+
+      const aircraft = await prisma.$transaction(async (tx) => {
+        const createdAircraft = await tx.aircraft.create({
+          data: {
+            tailNumber: normalizedTailNumber,
+            model: trimmedModel,
+            manufacturer: trimmedManufacturer,
+            serialNumber: normalizedSerialNumber,
+            baseAirport: normalizedBaseAirport,
+            status: initialStatus,
+            healthScore: initialHealthScore,
+            engineType: normalizedEngineType,
+            yearManufactured: normalizedYear,
+            icao24: normalizedIcao24,
+            registration: normalizedRegistration,
+            ...(normalizedFlightHours !== undefined && { totalFlightHours: normalizedFlightHours }),
+            ...(normalizedCycles !== undefined && { totalCycles: normalizedCycles })
+          }
+        });
+
+        await tx.maintenanceCheck.createMany({
+          data: [
+            {
+              aircraftId: createdAircraft.id,
+              checkType: 'LINE_CHECK',
+              intervalHours: 48,
+              dueAtHours: Number((baseHours + 48).toFixed(2)),
+              dueDate: addDays(2),
+              dueAtDate: addDays(2),
+              status: 'SCHEDULED',
+              estimatedDowntimeHours: 4,
+              notes: 'Auto-scheduled 48-Hour Line Check'
+            },
+            {
+              aircraftId: createdAircraft.id,
+              checkType: 'A_CHECK',
+              intervalHours: 500,
+              dueAtHours: nextMilestone(500),
+              dueAtCycles: baseCycles + 250,
+              dueDate: addDays(30),
+              dueAtDate: addDays(30),
+              status: 'SCHEDULED',
+              estimatedDowntimeHours: 24,
+              notes: `Auto-scheduled A-Check (${nextMilestone(500)} FH)`
+            },
+            {
+              aircraftId: createdAircraft.id,
+              checkType: 'B_CHECK',
+              intervalHours: 1500,
+              dueAtHours: nextMilestone(1500),
+              dueAtCycles: baseCycles + 750,
+              dueDate: addDays(90),
+              dueAtDate: addDays(90),
+              status: 'SCHEDULED',
+              estimatedDowntimeHours: 72,
+              notes: `Auto-scheduled B-Check (${nextMilestone(1500)} FH)`
+            },
+            {
+              aircraftId: createdAircraft.id,
+              checkType: 'C_CHECK',
+              intervalHours: 4000,
+              dueAtHours: nextMilestone(4000),
+              dueAtCycles: baseCycles + 2000,
+              dueDate: addDays(365),
+              dueAtDate: addDays(365),
+              status: 'SCHEDULED',
+              estimatedDowntimeHours: 168,
+              notes: `Auto-scheduled C-Check (${nextMilestone(4000)} FH)`
+            },
+            {
+              aircraftId: createdAircraft.id,
+              checkType: 'D_CHECK',
+              intervalHours: 25000,
+              dueAtHours: nextMilestone(25000),
+              dueAtCycles: baseCycles + 12500,
+              dueDate: addDays(1825),
+              dueAtDate: addDays(1825),
+              status: 'SCHEDULED',
+              estimatedDowntimeHours: 720,
+              notes: `Auto-scheduled D-Check (${nextMilestone(25000)} FH)`
+            }
+          ]
+        });
+
+        return createdAircraft;
       });
 
       return res.status(201).json({
         status: 'SUCCESS',
-        message: 'Aircraft onboarded successfully.',
+        message: 'Aircraft onboarded with standard maintenance schedule.',
         data: aircraft
       });
     } catch (error) {
