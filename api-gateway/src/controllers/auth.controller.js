@@ -2,7 +2,16 @@ const authService = require('../services/auth.service');
 const prisma = require('../config/prisma');
 
 const REFRESH_COOKIE_NAME = 'aeromro_refresh_token';
-const REFRESH_COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function getRefreshCookieOptions() {
+  const isProd = process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: true,
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd,
+    path: '/api/auth'
+  };
+}
 
 function parseCookies(cookieHeader) {
   const cookies = {};
@@ -19,23 +28,12 @@ function parseCookies(cookieHeader) {
 
 function setRefreshCookie(res, token) {
   if (typeof token === 'string' && token.trim()) {
-    res.cookie(REFRESH_COOKIE_NAME, token.trim(), {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/api/auth',
-      maxAge: REFRESH_COOKIE_MAX_AGE_MS
-    });
+    res.cookie(REFRESH_COOKIE_NAME, token.trim(), getRefreshCookieOptions());
   }
 }
 
 function clearRefreshCookie(res) {
-  res.clearCookie(REFRESH_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/api/auth'
-  });
+  res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieOptions());
 }
 
 

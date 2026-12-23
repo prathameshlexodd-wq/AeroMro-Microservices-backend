@@ -24,6 +24,7 @@ const { verifyToken } = require("./src/middleware/authMiddleware");
 const { woProxy } = require("./src/proxy/woProxy");
 
 const app = express();
+app.set("trust proxy", 1);
 const PORT = process.env.PORT || 5000;
 
 /// ============================================================================
@@ -70,8 +71,8 @@ app.use(
   createProxyMiddleware({
     target: process.env.FLEET_SERVICE_URL || "http://localhost:5001",
     changeOrigin: true,
-    timeout: 10000, // 10 seconds timeout
-    proxyTimeout: 10000, // 10 seconds proxy timeout
+    timeout: 30000, // 10 seconds timeout
+    proxyTimeout: 30000, // 10 seconds proxy timeout
     on: {
       proxyReq: (proxyReq, req, res) => {
            // 1. STRIP / DELETE any client-supplied internal headers (Security Defense)
@@ -118,8 +119,8 @@ app.use(
   createProxyMiddleware({
     target: process.env.WORK_ORDERS_SERVICE_URL || "http://localhost:5002",
     changeOrigin: true,
-    timeout: 10000,
-    proxyTimeout: 10000,
+    timeout: 30000,
+    proxyTimeout: 30000,
     pathRewrite: (path) => "/api/work-orders" + (path === "/" ? "" : path),
     on: {
       proxyReq: (proxyReq, req, res) => {
